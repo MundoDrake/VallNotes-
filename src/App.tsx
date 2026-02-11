@@ -1,99 +1,65 @@
 import { useEffect, useState } from "react";
 import { MainLayout } from "./components/layout/MainLayout";
-import { FirstSetupModal } from "./components/onboarding/FirstSetupModal";
-import { initializeWorkspaces } from "./services/workspace";
-import { useWorkspaceStore } from "./stores/workspaceStore";
-import { useAppSettingsStore } from "./stores/appSettingsStore";
-import { useFileSystemEvents, startWorkspaceWatcher } from "./hooks/useFileSystemEvents";
+import { useAppStore } from "./stores/appStore";
+import { workspaceApi } from "./services/api";
 
 function App() {
-  const [isChecking, setIsChecking] = useState(true);
-  const [showSetup, setShowSetup] = useState(false);
+  const [isLoading, setIsLoading] = useState(true);
+  const hasCompletedSetup = useAppStore((s) => s.hasCompletedSetup);
+  const completeSetup = useAppStore((s) => s.completeSetup);
+  const setActiveWorkspaceId = useAppStore((s) => s.setActiveWorkspaceId);
+  const theme = useAppStore((s) => s.theme);
 
-  // Store actions
-  const initializeStore = useWorkspaceStore((state) => state.initializeWorkspaces);
-  const workspaces = useWorkspaceStore((state) => state.workspaces);
-  const { hasCompletedSetup, baseWorkspacePath } = useAppSettingsStore();
-
-  // Iniciar listener de eventos do sistema de arquivos
-  useFileSystemEvents();
-
+  // Apply theme
   useEffect(() => {
-    checkWorkspaces();
-  }, []);
+    const root = document.documentElement;
+    if (theme === "dark") {
+      root.classList.add("dark");
+    } else if (theme === "light") {
+      root.classList.remove("dark");
+    } else {
+      // system
+      const prefersDark = window.matchMedia("(prefers-color-scheme: dark)").matches;
+      root.classList.toggle("dark", prefersDark);
+    }
+  }, [theme]);
 
-  // Iniciar watchers para todos os workspaces quando carregados
+  // Initialize: ensure at least one workspace exists
   useEffect(() => {
-    const startWatchers = async () => {
-      for (const workspace of workspaces) {
-        try {
-          await startWorkspaceWatcher(workspace.id, workspace.path);
-        } catch (error) {
-          console.error(`[App] Erro ao iniciar watcher para ${workspace.name}:`, error);
+    const init = async () => {
+      try {
+        const workspaces = await workspaceApi.getAll();
+
+        if (workspaces.length === 0) {
+          // Auto-create default workspace
+          const ws = await workspaceApi.create("My Workspace", "my-workspace", "Default workspace");
+          setActiveWorkspaceId(ws.id);
+          if (!hasCompletedSetup) completeSetup();
+        } else {
+          setActiveWorkspaceId(workspaces[0].id);
+          if (!hasCompletedSetup) completeSetup();
         }
+      } catch (error) {
+        console.error("[App] Error initializing:", error);
+      } finally {
+        setIsLoading(false);
       }
     };
 
-    if (workspaces.length > 0) {
-      startWatchers();
-    }
-  }, [workspaces]);
+    init();
+  }, []);
 
-  const checkWorkspaces = async () => {
-    try {
-      // PRIMEIRO: Verifica se já completou o setup inicial
-      // Isso deve ser feito antes de qualquer inicialização que possa falhar
-      if (!hasCompletedSetup || !baseWorkspacePath) {
-        console.log("[App] Setup não completo, mostrando onboarding");
-        setShowSetup(true);
-        setIsChecking(false);
-        return;
-      }
-
-      console.log("[App] Setup completo, inicializando workspaces...");
-
-      // Migra dados legados e carrega workspaces
-      await initializeWorkspaces();
-
-      // Inicializa store (que por sua vez carrega os workspaces)
-      await initializeStore();
-    } catch (error) {
-      console.error("[App] Error checking workspaces:", error);
-      // Mesmo com erro, não mostramos setup novamente se já foi completado
-    } finally {
-      setIsChecking(false);
-    }
-  };
-
-  const handleSetupComplete = async () => {
-    setShowSetup(false);
-    setIsChecking(true);
-    
-    try {
-      // Recarrega workspaces após setup
-      await initializeWorkspaces();
-      await initializeStore();
-    } catch (error) {
-      console.error("[App] Error after setup:", error);
-    } finally {
-      setIsChecking(false);
-    }
-  };
-
-  if (isChecking) {
+  if (isLoading) {
     return (
-      <div className="h-screen flex items-center justify-center bg-gray-50 dark:bg-gray-900">
-        <div className="animate-spin rounded-full h-12 w-12 border-b-2 border-blue-600"></div>
+      <div className="h-screen flex items-center justify-center bg-white dark:bg-gray-900">
+        <div className="text-center">
+          <div className="animate-spin rounded-full h-8 w-8 border-b-2 border-blue-600 mx-auto mb-3" />
+          <p className="text-sm text-gray-400">Loading VallNotes...</p>
+        </div>
       </div>
     );
   }
 
-  // Mostra modal de setup se necessário
-  if (showSetup) {
-    return <FirstSetupModal onComplete={handleSetupComplete} />;
-  }
-
-  // Renderiza app normal
   return <MainLayout />;
 }
 
