@@ -1,0 +1,158 @@
+import { useEffect, useState } from 'react';
+import { ArrowLeft, LayoutGrid, Settings, Table, KanbanSquare } from 'lucide-react';
+import type { Workspace, FolderConfig } from '../../types';
+import { readFolderConfig } from '../../services/folderConfig';
+import { ProjectTable } from './ProjectTable';
+import { ProjectKanban } from './ProjectKanban';
+
+interface ProjectDashboardProps {
+  workspace: Workspace;
+  folderPath: string;
+  folderRelativePath: string;
+  folderName: string;
+  onBack: () => void;
+  onSelectNote: (relativePath: string) => void;
+}
+
+export function ProjectDashboard({
+  workspace,
+  folderPath,
+  folderRelativePath,
+  folderName,
+  onBack,
+  onSelectNote
+}: ProjectDashboardProps) {
+  const [folderConfig, setFolderConfig] = useState<FolderConfig | null>(null);
+  const [currentView, setCurrentView] = useState<'table' | 'kanban'>('table');
+
+  useEffect(() => {
+    loadConfig();
+  }, [folderPath]);
+
+  async function loadConfig() {
+    try {
+      const config = await readFolderConfig(folderPath);
+      setFolderConfig(config);
+
+      // Set initial view from config
+      if (config && config.viewSettings?.defaultView) {
+        setCurrentView(config.viewSettings.defaultView);
+      }
+    } catch (error) {
+      console.error('Erro ao carregar config:', error);
+    }
+  }
+
+  const handleViewChange = async (view: 'table' | 'kanban') => {
+    setCurrentView(view);
+
+    // Save preference to config
+    if (folderConfig) {
+      try {
+        const { updateFolderConfig } = await import('../../services/folderConfig');
+        await updateFolderConfig(folderPath, {
+          viewSettings: {
+            ...folderConfig.viewSettings,
+            defaultView: view,
+          },
+        });
+      } catch (error) {
+        console.error('Erro ao salvar preferência de visualização:', error);
+      }
+    }
+  };
+
+  return (
+    <div className="h-full flex flex-col bg-white dark:bg-gray-900">
+      {/* Header */}
+      <div className="h-14 flex items-center px-4 border-b border-gray-200 dark:border-gray-800">
+        <button
+          onClick={onBack}
+          className="p-2 text-gray-500 hover:text-gray-700 dark:hover:text-gray-300 hover:bg-gray-100 dark:hover:bg-gray-800 rounded-lg transition-colors"
+          title="Voltar"
+        >
+          <ArrowLeft size={20} />
+        </button>
+
+        <div className="ml-3 flex items-center gap-2">
+          <LayoutGrid size={20} className="text-blue-600" />
+          <h1 className="text-lg font-semibold text-gray-900 dark:text-white">
+            {folderName}
+          </h1>
+        </div>
+
+        <div className="ml-auto flex items-center gap-2">
+          {/* View Toggle */}
+          <div className="flex items-center bg-gray-100 dark:bg-gray-800 rounded-lg p-1">
+            <button
+              onClick={() => handleViewChange('table')}
+              className={`flex items-center gap-1.5 px-2.5 py-1.5 text-sm rounded-md transition-all ${
+                currentView === 'table'
+                  ? 'bg-white dark:bg-gray-700 text-gray-900 dark:text-white shadow-sm'
+                  : 'text-gray-500 dark:text-gray-400 hover:text-gray-700 dark:hover:text-gray-300'
+              }`}
+            >
+              <Table size={14} />
+              Tabela
+            </button>
+            <button
+              onClick={() => handleViewChange('kanban')}
+              className={`flex items-center gap-1.5 px-2.5 py-1.5 text-sm rounded-md transition-all ${
+                currentView === 'kanban'
+                  ? 'bg-white dark:bg-gray-700 text-gray-900 dark:text-white shadow-sm'
+                  : 'text-gray-500 dark:text-gray-400 hover:text-gray-700 dark:hover:text-gray-300'
+              }`}
+            >
+              <KanbanSquare size={14} />
+              Kanban
+            </button>
+          </div>
+
+          {!folderConfig && (
+            <button
+              onClick={async () => {
+                const { createDefaultFolderConfig } = await import('../../services/folderConfig');
+                await createDefaultFolderConfig(folderPath);
+                await loadConfig();
+              }}
+              className="px-3 py-1.5 text-sm text-blue-600 hover:bg-blue-50 dark:hover:bg-blue-900/20 rounded-lg transition-colors"
+            >
+              Configurar Propriedades
+            </button>
+          )}
+          <button
+            className="p-2 text-gray-500 hover:text-gray-700 dark:hover:text-gray-300 hover:bg-gray-100 dark:hover:bg-gray-800 rounded-lg transition-colors"
+            title="Configurações"
+          >
+            <Settings size={18} />
+          </button>
+        </div>
+      </div>
+
+      {/* Content */}
+      <div className="flex-1 overflow-hidden">
+        {currentView === 'table' ? (
+          <ProjectTable
+            workspace={workspace}
+            folderPath={folderPath}
+            folderRelativePath={folderRelativePath}
+            onSelectNote={onSelectNote}
+          />
+        ) : folderConfig ? (
+          <ProjectKanban
+            workspace={workspace}
+            folderPath={folderPath}
+            folderRelativePath={folderRelativePath}
+            folderConfig={folderConfig}
+            onSelectNote={onSelectNote}
+          />
+        ) : (
+          <div className="flex flex-col items-center justify-center h-full text-gray-500">
+            <KanbanSquare size={48} className="mb-4 opacity-30" />
+            <p>Configure propriedades primeiro para usar a visualização Kanban</p>
+          </div>
+        )}
+      </div>
+    </div>
+  );
+}
