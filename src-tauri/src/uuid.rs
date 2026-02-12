@@ -1,8 +1,4 @@
-use std::sync::atomic::{AtomicU64, Ordering};
 use uuid::{NoContext, Timestamp, Uuid};
-
-static COUNTER: AtomicU64 = AtomicU64::new(0);
-
 /// Gera UUID v7 (timestamp-based, sortable)
 pub fn generate_id() -> String {
     let context = NoContext;

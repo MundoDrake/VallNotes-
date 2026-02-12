@@ -40,8 +40,8 @@ impl BackupManager {
         fs::create_dir_all(&backup_folder)
             .map_err(|e| format!("Failed to create backup folder: {}", e))?;
 
-        // Backup do SQLite
-        let db_backup = backup_folder.join("notionmd.db");
+        // Backup do SQLite (v3)
+        let db_backup = backup_folder.join("notionmd_v3.db");
         if db_path.exists() {
             fs::copy(db_path, &db_backup)
                 .map_err(|e| format!("Failed to backup database: {}", e))?;
@@ -151,7 +151,7 @@ impl BackupManager {
         let db_backup = Path::new(&manifest.db_backup_path);
         if db_backup.exists() {
             let app_data_dir = self.backup_dir.parent().ok_or("Invalid backup directory")?;
-            let db_restore_path = app_data_dir.join("notionmd.db");
+            let db_restore_path = app_data_dir.join("notionmd_v3.db");
 
             fs::copy(db_backup, &db_restore_path)
                 .map_err(|e| format!("Failed to restore database: {}", e))?;

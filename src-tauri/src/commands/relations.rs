@@ -30,8 +30,5 @@ pub async fn delete_relation(
     relation_type: String,
 ) -> Result<(), String> {
     let db = state.db.lock().await;
-    
-    // TODO: Implementar delete no db.rs
-    // Por enquanto retorna Ok
-    Ok(())
+    db.delete_relation(&source_id, &target_id, &relation_type)
 }

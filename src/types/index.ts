@@ -1,14 +1,32 @@
-// Exportar todos os tipos do notion.ts
-export * from "./notion";
+// ============================================
+// Centralized Type Exports
+// ============================================
 
-// Exportar tipos do workspace.ts
-export * from "./workspace";
+// Core types (Single Source of Truth v3.0)
+export * from './item';
 
-// Exportar tipos do blocknote.ts
-export * from "./blocknote";
+// Legacy types (serão gradualmente deprecados)
+export * from './notion';
+export * from './workspace';
+export * from './blocknote';
 
-// Exportar novos tipos do item.ts
-export * from "./item";
+// Re-export Block para compatibilidade
+export type { Block } from '@blocknote/core';
 
-// Re-exportar para compatibilidade (se necessário)
-export type { Block } from "@blocknote/core";
+// ============================================
+// Type Resolution (para resolver conflitos)
+// ============================================
+
+// Property types: item.ts tem prioridade (mais completo)
+export type { 
+  PropertyType, 
+  PropertyOption, 
+  PropertyDefinition, 
+  PropertyValue 
+} from './item';
+
+// Workspace: item.ts tem prioridade
+export type { Workspace } from './item';
+
+// FolderConfig: item.ts tem prioridade
+export type { FolderConfig } from './item';

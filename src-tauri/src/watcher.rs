@@ -4,25 +4,22 @@ use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use tauri::{AppHandle, Emitter, Manager};
 use tokio::sync::{mpsc, Mutex};
-use sha2::{Sha256, Digest};
-use uuid::Uuid;
-use chrono::Utc;
 
-use crate::db::Database;
-use crate::models::{Item, ItemType};
+use crate::models::Item;
 
 /// Eventos emitidos para o Frontend
 #[derive(Debug, Clone, serde::Serialize)]
 #[serde(tag = "type", content = "payload")]
 pub enum AppEvent {
     ItemUpdated { item: Item },
-    ItemDeleted { id: String, path: String },
+    ItemDeleted { id: String },
     RefreshWorkspace { workspace_id: String },
     BatchUpdate { items: Vec<Item>, deleted_ids: Vec<String> },
+    ScanComplete { workspace_id: String },
 }
 
 /// Canal para enviar eventos do watcher para o processador
-type EventSender = mpsc::UnboundedSender<(String, PathBuf, Event)>;
+
 type EventReceiver = mpsc::UnboundedReceiver<(String, PathBuf, Event)>;
 
 /// Estrutura para gerenciar watchers por workspace
@@ -50,240 +47,148 @@ impl WorkspaceWatchers {
         workspace_path: PathBuf,
     ) -> Result<(), String> {
         let mut watchers = self.watchers.lock().await;
-        
+
         if watchers.contains_key(&workspace_id) {
-            println!("[Watcher] Ja existe watcher para workspace: {}", workspace_id);
             return Ok(());
         }
 
-        // Criar canal para comunicacao entre threads
-        let (tx, mut rx): (EventSender, EventReceiver) = mpsc::unbounded_channel();
+        let (tx, rx) = mpsc::unbounded_channel();
+        let workspace_id_clone = workspace_id.clone();
+        let workspace_path_clone = workspace_path.clone();
 
-        // Clonar para o closure
-        let workspace_id_for_watcher = workspace_id.clone();
-        let workspace_path_for_watcher = workspace_path.clone();
-
-        // Criar watcher com canal
-        let tx_for_watcher = tx.clone();
+        // Configurar watcher
         let mut watcher = RecommendedWatcher::new(
             move |res: Result<Event, notify::Error>| {
-                if let Ok(event) = res {
-                    // Enviar evento pelo canal (nao bloqueante)
-                    let _ = tx_for_watcher.send((workspace_id_for_watcher.clone(), workspace_path_for_watcher.clone(), event));
+                match res {
+                    Ok(event) => {
+                        let _ = tx.send((workspace_id_clone.clone(), workspace_path_clone.clone(), event));
+                    }
+                    Err(e) => println!("[Watcher] Watch error: {:?}", e),
                 }
             },
-            Config::default(),
-        ).map_err(|e| format!("Falha ao criar watcher: {}", e))?;
+            Config::default().with_poll_interval(std::time::Duration::from_secs(2)),
+        ).map_err(|e| e.to_string())?;
 
-        watcher
-            .watch(&workspace_path, RecursiveMode::Recursive)
-            .map_err(|e| format!("Falha ao iniciar watching: {}", e))?;
-
-        println!(
-            "[Watcher] Iniciado para workspace: {} em {:?}",
-            workspace_id, workspace_path
-        );
-
-        // Spawn task para processar eventos do canal
-        let app_handle_clone = app_handle.clone();
-        tokio::spawn(async move {
-            while let Some((ws_id, ws_path, event)) = rx.recv().await {
-                process_event(&app_handle_clone, &ws_id, &ws_path, event).await;
-            }
-        });
+        // Iniciar monitoramento
+        watcher.watch(&workspace_path, RecursiveMode::Recursive)
+            .map_err(|e| e.to_string())?;
 
         watchers.insert(workspace_id.clone(), WatcherHandle {
             _watcher: watcher,
-            _path: workspace_path,
+            _path: workspace_path.clone(),
         });
 
-        app_handle
-            .emit("watcher-started", &workspace_id)
-            .map_err(|e| e.to_string())?;
+        // Iniciar processador de eventos em background
+        let app_handle_clone = app_handle.clone();
+        tauri::async_runtime::spawn(async move {
+            process_events(app_handle_clone, rx).await;
+        });
 
+        println!("[Watcher] Iniciado para workspace: {}", workspace_id);
         Ok(())
     }
 
     /// Para watcher de um workspace
     pub async fn stop_watching(
         &self,
-        app_handle: AppHandle,
+        _app_handle: AppHandle,
         workspace_id: &str,
     ) -> Result<(), String> {
         let mut watchers = self.watchers.lock().await;
         
         if watchers.remove(workspace_id).is_some() {
             println!("[Watcher] Parado para workspace: {}", workspace_id);
-            app_handle
-                .emit("watcher-stopped", workspace_id)
-                .map_err(|e| e.to_string())?;
         }
 
         Ok(())
     }
 }
 
-/// Processa um evento individual
-async fn process_event(
-    app_handle: &AppHandle,
-    workspace_id: &str,
-    workspace_path: &Path,
-    event: Event,
+
+use crate::AppState;
+
+
+async fn process_events(app_handle: AppHandle, mut rx: EventReceiver) {
+    while let Some((workspace_id, _workspace_root, event)) = rx.recv().await {
+        
+        // Debounce simples (TODO: Melhorar com notify-debouncer)
+        
+        let mut should_scan = false;
+        let mut files_to_update = Vec::new();
+
+        for path in event.paths {
+            if should_ignore(&path) {
+                continue;
+            }
+
+            // Se for diretório ou alteração estrutural, agenda scan
+            if path.is_dir() {
+                should_scan = true;
+                continue;
+            }
+
+            match event.kind {
+                notify::EventKind::Create(_) | notify::EventKind::Remove(_) | notify::EventKind::Any => {
+                     // Criação/Remoção altera estrutura -> Scan
+                     should_scan = true;
+                }
+                notify::EventKind::Modify(_) => {
+                    // Modificação de arquivo JSON -> Tenta update direto
+                    if path.extension().map_or(false, |e| e == "json") {
+                        files_to_update.push(path);
+                    }
+                }
+                _ => { should_scan = true; }
+            }
+        }
+
+        if should_scan {
+            println!("[Watcher] Estrutura alterada no workspace {}. Iniciando Scan...", workspace_id);
+            if let Err(e) = crate::commands::scan::scan_workspace(
+                app_handle.clone(), 
+                app_handle.state::<AppState>(), 
+                workspace_id.clone()
+            ).await {
+                println!("[Watcher] Erro no Scan automático: {}", e);
+            } else {
+                 let _ = app_handle.emit("scan-complete", &workspace_id);
+            }
+        } else {
+            // Processar atualizações de arquivos individuais
+            for path in files_to_update {
+                 handle_file_update(&app_handle, &workspace_id, &path).await;
+            }
+        }
+    }
+}
+
+async fn handle_file_update(
+    app_handle: &AppHandle, 
+    workspace_id: &str, 
+    abs_path: &Path, 
 ) {
-    match event.kind {
-        notify::EventKind::Create(_) => {
-            for path in event.paths {
-                if let Some(item) = process_create_event(app_handle, workspace_id, workspace_path, &path).await {
-                    let _ = app_handle.emit("fs-change", AppEvent::ItemUpdated { item });
-                }
-            }
-        }
-        notify::EventKind::Modify(_) => {
-            for path in event.paths {
-                if let Some(item) = process_modify_event(app_handle, workspace_id, workspace_path, &path).await {
-                    let _ = app_handle.emit("fs-change", AppEvent::ItemUpdated { item });
-                }
-            }
-        }
-        notify::EventKind::Remove(_) => {
-            for path in event.paths {
-                let path_str = path.to_string_lossy().to_string();
-                let _ = app_handle.emit("fs-change", AppEvent::ItemDeleted { 
-                    id: path_str.clone(), 
-                    path: path_str 
-                });
-            }
-        }
-        _ => {}
-    }
-}
-
-/// Processa criacao de arquivo/pasta (versao que adquire db dentro)
-async fn process_create_event(
-    app_handle: &AppHandle,
-    workspace_id: &str,
-    workspace_path: &Path,
-    path: &Path,
-) -> Option<Item> {
-    if should_ignore(path) {
-        return None;
-    }
-
-    let relative_path = path.strip_prefix(workspace_path).ok()?;
-    let path_str = relative_path.to_string_lossy().to_string();
-
-    // Criar item primeiro (sem precisar do db)
-    let item = create_item(workspace_id, workspace_path, path).await?;
+    // Lê arquivo, extrai ID e Upsert
+    // Requer lógica similar ao scan.rs (ler json, extrair campos)
+    // Para simplificar e evitar duplicação de código com scan.rs, 
+    // vamos chamar scan_workspace também para modificações por enquanto.
+    // O Scan é otimizado (upsert), então não deve ser muito custoso para 1 arquivo.
     
-    // Agora adquirir db e inserir
-    let state = app_handle.state::<crate::AppState>();
-    let db_guard = state.db.lock().await;
+    // TODO: Extrair lógica de 'parse_item_from_file' do scan.rs para shared function
     
-    // Verificar se ja existe
-    if let Ok(Some(existing)) = db_guard.get_item_by_path(workspace_id, &path_str) {
-        return Some(existing);
-    }
-    
-    // Inserir no banco
-    if let Err(e) = db_guard.insert_item(&item) {
-        eprintln!("[Watcher] Erro ao inserir: {}", e);
-        return None;
-    }
-
-    println!("[Watcher] Criado: {} - {}", item.id, item.path);
-    Some(item)
-}
-
-/// Processa modificacao (versao que adquire db dentro)
-async fn process_modify_event(
-    app_handle: &AppHandle,
-    workspace_id: &str,
-    workspace_path: &Path,
-    path: &Path,
-) -> Option<Item> {
-    if should_ignore(path) {
-        return None;
-    }
-
-    let relative_path = path.strip_prefix(workspace_path).ok()?;
-    let path_str = relative_path.to_string_lossy().to_string();
-
-    let state = app_handle.state::<crate::AppState>();
-    let db_guard = state.db.lock().await;
-
-    let existing = match db_guard.get_item_by_path(workspace_id, &path_str) {
-        Ok(Some(item)) => item,
-        _ => {
-            // Se nao existe, tratar como criacao
-            drop(db_guard);
-            return process_create_event(app_handle, workspace_id, workspace_path, path).await;
-        }
-    };
-
-    let new_hash = calculate_hash(path).await?;
-
-    if existing.content_hash.as_ref() != Some(&new_hash) {
-        let mut updated = existing.clone();
-        updated.content_hash = Some(new_hash);
-        updated.updated_at = Utc::now().timestamp_millis();
-
-        if let Err(e) = db_guard.update_item(&updated) {
-            eprintln!("[Watcher] Erro ao atualizar: {}", e);
-            return None;
-        }
-
-        println!("[Watcher] Atualizado: {} - {}", updated.id, updated.path);
-        return Some(updated);
-    }
-
-    Some(existing)
-}
-
-
-
-/// Cria um Item
-async fn create_item(
-    workspace_id: &str,
-    workspace_path: &Path,
-    path: &Path,
-) -> Option<Item> {
-    let metadata = tokio::fs::metadata(path).await.ok()?;
-    let relative_path = path.strip_prefix(workspace_path).ok()?;
-    let path_str = relative_path.to_string_lossy().to_string();
-
-    let is_dir = metadata.is_dir();
-    let title = if is_dir {
-        None
+    println!("[Watcher] Arquivo alterado: {:?}. Re-scaneando workspace...", abs_path);
+    if let Err(e) = crate::commands::scan::scan_workspace(
+        app_handle.clone(), 
+        app_handle.state::<AppState>(), 
+        workspace_id.to_string()
+    ).await {
+         println!("[Watcher] Erro no Update automático: {}", e);
     } else {
-        path.file_stem()?.to_string_lossy().to_string().into()
-    };
-
-    Some(Item {
-        id: Uuid::new_v4().to_string(),
-        workspace_id: workspace_id.to_string(),
-        path: path_str,
-        item_type: if is_dir { ItemType::Folder } else { ItemType::File },
-        title,
-        properties: serde_json::json!({}),
-        content_hash: if is_dir { None } else { calculate_hash(path).await },
-        created_at: Utc::now().timestamp_millis(),
-        updated_at: Utc::now().timestamp_millis(),
-        parent_id: None,
-    })
-}
-
-/// Calcula hash do arquivo
-async fn calculate_hash(path: &Path) -> Option<String> {
-    if !path.is_file() {
-        return None;
+         let _ = app_handle.emit("scan-complete", &workspace_id);
     }
-    let content = tokio::fs::read(path).await.ok()?;
-    let mut hasher = Sha256::new();
-    hasher.update(&content);
-    Some(format!("{:x}", hasher.finalize()))
 }
 
-/// Verifica se deve ignorar
+
+/// Verifica se deve ignorar arquivo
 fn should_ignore(path: &Path) -> bool {
     let name = match path.file_name() {
         Some(n) => n.to_string_lossy(),
@@ -303,24 +208,24 @@ fn should_ignore(path: &Path) -> bool {
 /// Command: Inicia watcher
 #[tauri::command]
 pub async fn start_watching(
-    app_handle: AppHandle,
+    _app_handle: AppHandle,
     state: tauri::State<'_, crate::AppState>,
     workspace_id: String,
-    workspace_path: String,
+    _workspace_path: String,
 ) -> Result<(), String> {
     let watchers = state.watchers.lock().await;
     watchers
-        .start_watching(app_handle, workspace_id, PathBuf::from(workspace_path))
+        .start_watching(_app_handle, workspace_id, PathBuf::from(_workspace_path))
         .await
 }
 
 /// Command: Para watcher
 #[tauri::command]
 pub async fn stop_watching(
-    app_handle: AppHandle,
+    _app_handle: AppHandle,
     state: tauri::State<'_, crate::AppState>,
     workspace_id: String,
 ) -> Result<(), String> {
     let watchers = state.watchers.lock().await;
-    watchers.stop_watching(app_handle, &workspace_id).await
+    watchers.stop_watching(_app_handle, &workspace_id).await
 }

@@ -1,7 +1,9 @@
 import { useState } from "react";
-import { X, Folder, FolderOpen, AlertTriangle } from "lucide-react";
+import { X, Folder, FolderOpen, AlertTriangle, Database, Loader2, CheckCircle2 } from "lucide-react";
 import { open } from "@tauri-apps/plugin-dialog";
 import { useAppSettingsStore } from "../../stores/appSettingsStore";
+import { useWorkspaceStore } from "../../stores/workspaceStore";
+import { useMigrateWorkspace } from "../../hooks";
 
 interface SettingsModalProps {
   isOpen: boolean;
@@ -125,6 +127,9 @@ export function SettingsModal({ isOpen, onClose }: SettingsModalProps) {
             )}
           </div>
 
+          {/* Migração de Dados */}
+          <MigrationSection />
+
           {/* Info */}
           <div className="pt-6 border-t border-gray-200 dark:border-gray-700">
             <h3 className="text-sm font-medium text-gray-700 dark:text-gray-300 mb-3">
@@ -154,6 +159,112 @@ export function SettingsModal({ isOpen, onClose }: SettingsModalProps) {
             </button>
           </div>
         </div>
+      </div>
+    </div>
+  );
+}
+
+// ============================================
+// Componente de Seção de Migração
+// ============================================
+
+function MigrationSection() {
+  const workspaces = useWorkspaceStore((state) => state.workspaces);
+  const [migratingWorkspaceId, setMigratingWorkspaceId] = useState<string | null>(null);
+  const [migrationResults, setMigrationResults] = useState<Record<string, { migrated: number; failed: number }>>({});
+  
+  const migrateWorkspace = useMigrateWorkspace();
+
+  const handleMigrate = async (workspace: typeof workspaces[0]) => {
+    setMigratingWorkspaceId(workspace.id);
+    
+    try {
+      const result = await migrateWorkspace.mutateAsync({
+        workspaceId: workspace.id,
+        workspacePath: workspace.path,
+      });
+      
+      setMigrationResults(prev => ({
+        ...prev,
+        [workspace.id]: { migrated: result.migrated, failed: result.failed }
+      }));
+    } catch (error) {
+      console.error("[MigrationSection] Erro ao migrar:", error);
+    } finally {
+      setMigratingWorkspaceId(null);
+    }
+  };
+
+  return (
+    <div className="pt-6 border-t border-gray-200 dark:border-gray-700">
+      <h3 className="text-sm font-medium text-gray-700 dark:text-gray-300 mb-3">
+        Migração de Dados
+      </h3>
+      
+      <p className="text-sm text-gray-600 dark:text-gray-400 mb-4">
+        Migre dados do formato antigo (arquivos JSON) para o novo formato SQLite.
+        Os arquivos originais serão movidos para a pasta <code>_backup</code>.
+      </p>
+
+      <div className="space-y-2">
+        {workspaces.map(workspace => {
+          const isMigrating = migratingWorkspaceId === workspace.id;
+          const result = migrationResults[workspace.id];
+          
+          return (
+            <div 
+              key={workspace.id}
+              className="flex items-center justify-between bg-gray-50 dark:bg-gray-700/50 rounded-lg p-3"
+            >
+              <div className="flex items-center gap-3 min-w-0">
+                <Folder className="w-5 h-5 text-blue-500 flex-shrink-0" />
+                <div className="min-w-0">
+                  <p className="text-sm font-medium text-gray-900 dark:text-gray-200 truncate">
+                    {workspace.name}
+                  </p>
+                  <p className="text-xs text-gray-500 dark:text-gray-400 truncate">
+                    {workspace.path}
+                  </p>
+                </div>
+              </div>
+
+              <div className="flex items-center gap-2">
+                {result ? (
+                  <div className="flex items-center gap-1 text-sm">
+                    <CheckCircle2 className="w-4 h-4 text-green-600" />
+                    <span className="text-green-600">{result.migrated} itens</span>
+                  </div>
+                ) : (
+                  <button
+                    onClick={() => handleMigrate(workspace)}
+                    disabled={isMigrating}
+                    className="flex items-center gap-2 px-3 py-1.5 bg-blue-600 hover:bg-blue-700 
+                             disabled:bg-gray-400 text-white rounded-lg text-sm font-medium
+                             transition-colors"
+                  >
+                    {isMigrating ? (
+                      <>
+                        <Loader2 className="w-4 h-4 animate-spin" />
+                        <span>Migrando...</span>
+                      </>
+                    ) : (
+                      <>
+                        <Database className="w-4 h-4" />
+                        <span>Migrar</span>
+                      </>
+                    )}
+                  </button>
+                )}
+              </div>
+            </div>
+          );
+        })}
+
+        {workspaces.length === 0 && (
+          <p className="text-sm text-gray-500 dark:text-gray-400 text-center py-4">
+            Nenhum workspace configurado
+          </p>
+        )}
       </div>
     </div>
   );

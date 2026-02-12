@@ -1,23 +1,37 @@
-import { useEffect, useState } from "react";
+import { useEffect, useState, useRef } from "react";
 import { MainLayout } from "./components/layout/MainLayout";
 import { FirstSetupModal } from "./components/onboarding/FirstSetupModal";
+import { MigrationDialog } from "./components/migration/MigrationDialog";
 import { initializeWorkspaces } from "./services/workspace";
 import { useWorkspaceStore } from "./stores/workspaceStore";
 import { useAppSettingsStore } from "./stores/appSettingsStore";
 import { useFileSystemEvents, startWorkspaceWatcher } from "./hooks/useFileSystemEvents";
+import { useMigrationStatus } from "./hooks";
+import type { Workspace } from "./types";
 
 function App() {
   const [isChecking, setIsChecking] = useState(true);
   const [showSetup, setShowSetup] = useState(false);
+  const [workspacePendingMigration, setWorkspacePendingMigration] = useState<Workspace | null>(null);
+  
+  // Refs para controlar processamento
+  const checkedWorkspaces = useRef<Set<string>>(new Set());
+  const isCheckingMigration = useRef(false);
 
   // Store actions
   const initializeStore = useWorkspaceStore((state) => state.initializeWorkspaces);
   const workspaces = useWorkspaceStore((state) => state.workspaces);
   const { hasCompletedSetup, baseWorkspacePath } = useAppSettingsStore();
 
+  // Query de migração para o workspace atual
+  const { data: migrationStatus } = useMigrationStatus(
+    workspacePendingMigration?.id || ""
+  );
+
   // Iniciar listener de eventos do sistema de arquivos
   useFileSystemEvents();
 
+  // Inicialização inicial
   useEffect(() => {
     checkWorkspaces();
   }, []);
@@ -39,10 +53,41 @@ function App() {
     }
   }, [workspaces]);
 
+  // Verificar migração quando workspaces são carregados
+  useEffect(() => {
+    if (workspaces.length === 0 || isCheckingMigration.current) {
+      return;
+    }
+
+    // Encontra o primeiro workspace que ainda não foi verificado
+    const workspaceToCheck = workspaces.find(
+      w => !checkedWorkspaces.current.has(w.id)
+    );
+
+    if (workspaceToCheck) {
+      isCheckingMigration.current = true;
+      setWorkspacePendingMigration(workspaceToCheck);
+    }
+  }, [workspaces]);
+
+  // Processa resultado da verificação de migração
+  useEffect(() => {
+    if (!workspacePendingMigration || migrationStatus === undefined) {
+      return;
+    }
+
+    const workspaceId = workspacePendingMigration.id;
+    checkedWorkspaces.current.add(workspaceId);
+
+    // Se já está migrado ou não precisa migrar, limpa e continua
+    if (migrationStatus?.status === "completed" || migrationStatus === null) {
+      setWorkspacePendingMigration(null);
+      isCheckingMigration.current = false;
+    }
+  }, [migrationStatus, workspacePendingMigration]);
+
   const checkWorkspaces = async () => {
     try {
-      // PRIMEIRO: Verifica se já completou o setup inicial
-      // Isso deve ser feito antes de qualquer inicialização que possa falhar
       if (!hasCompletedSetup || !baseWorkspacePath) {
         console.log("[App] Setup não completo, mostrando onboarding");
         setShowSetup(true);
@@ -51,15 +96,10 @@ function App() {
       }
 
       console.log("[App] Setup completo, inicializando workspaces...");
-
-      // Migra dados legados e carrega workspaces
       await initializeWorkspaces();
-
-      // Inicializa store (que por sua vez carrega os workspaces)
       await initializeStore();
     } catch (error) {
       console.error("[App] Error checking workspaces:", error);
-      // Mesmo com erro, não mostramos setup novamente se já foi completado
     } finally {
       setIsChecking(false);
     }
@@ -70,7 +110,6 @@ function App() {
     setIsChecking(true);
     
     try {
-      // Recarrega workspaces após setup
       await initializeWorkspaces();
       await initializeStore();
     } catch (error) {
@@ -78,6 +117,16 @@ function App() {
     } finally {
       setIsChecking(false);
     }
+  };
+
+  const handleMigrationComplete = () => {
+    setWorkspacePendingMigration(null);
+    isCheckingMigration.current = false;
+  };
+
+  const handleMigrationSkip = () => {
+    setWorkspacePendingMigration(null);
+    isCheckingMigration.current = false;
   };
 
   if (isChecking) {
@@ -88,12 +137,23 @@ function App() {
     );
   }
 
-  // Mostra modal de setup se necessário
   if (showSetup) {
     return <FirstSetupModal onComplete={handleSetupComplete} />;
   }
 
-  // Renderiza app normal
+  if (workspacePendingMigration && migrationStatus?.status !== "completed") {
+    return (
+      <>
+        <MainLayout />
+        <MigrationDialog
+          workspace={workspacePendingMigration}
+          onComplete={handleMigrationComplete}
+          onSkip={handleMigrationSkip}
+        />
+      </>
+    );
+  }
+
   return <MainLayout />;
 }
 

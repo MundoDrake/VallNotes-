@@ -1,0 +1,154 @@
+﻿cargo :     Checking notion-md 
+v2.0.0 (C:\Users\SrGui\Vallstrat
+egy\notion-md\src-tauri)
+No linha:1 caractere:1
++ cargo check 2>&1 | Out-File 
+-FilePath cargo_check.txt 
+-Encoding utf8; ...
++ ~~~~~~~~~~~~~~~~
+    + CategoryInfo          : N 
+   otSpecified: (    Checking   
+  no...n-md\src-tauri):String   
+ ) [], RemoteException
+    + FullyQualifiedErrorId : N 
+   ativeCommandError
+ 
+warning: unused import: 
+`std::path::Path`
+ --> src\commands\backup.rs:3:5
+  |
+3 | use std::path::Path;
+  |     ^^^^^^^^^^^^^^^
+  |
+  = note: 
+`#[warn(unused_imports)]` (part 
+of `#[warn(unused)]`) on by 
+default
+
+warning: unused import: 
+`Runtime`
+ --> src\commands\scan.rs:3:31
+  |
+3 | use tauri::{AppHandle, 
+State, Runtime};
+  |                             
+  ^^^^^^^
+
+warning: unused import: 
+`std::collections::HashMap`
+ --> src\models.rs:2:5
+  |
+2 | use 
+std::collections::HashMap;
+  |     
+^^^^^^^^^^^^^^^^^^^^^^^^^
+
+warning: unused import: 
+`Ordering`
+ --> src\uuid.rs:1:36
+  |
+1 | use 
+std::sync::atomic::{AtomicU64, 
+Ordering};
+  |                             
+       ^^^^^^^^
+
+warning: unused imports: 
+`Config` and `RecursiveMode`
+ --> src\watcher.rs:1:14
+  |
+1 | use notify::{Config, Event, 
+RecommendedWatcher, 
+RecursiveMode, Watcher};
+  |              ^^^^^^         
+                    
+^^^^^^^^^^^^^
+
+warning: unused imports: 
+`Emitter` and `Manager`
+ --> src\watcher.rs:5:24
+  |
+5 | use tauri::{AppHandle, 
+Emitter, Manager};
+  |                        
+^^^^^^^  ^^^^^^^
+
+warning: unused import: 
+`Watcher`
+ --> src\watcher.rs:1:64
+  |
+1 | use notify::{Config, Event, 
+RecommendedWatcher, 
+RecursiveMode, Watcher};
+  |                             
+                                
+   ^^^^^^^
+
+warning: unused variable: `i`
+   --> src\backup.rs:162:14
+    |
+162 |         for (i, 
+workspace_path) in manifest.work
+space_paths.iter().enumerate() {
+    |              ^ help: if 
+this is intentional, prefix it 
+with an underscore: `_i`
+    |
+    = note: 
+`#[warn(unused_variables)]` 
+(part of `#[warn(unused)]`) on 
+by default
+
+warning: unused variable: `app`
+  --> src\commands\scan.rs:13:5
+   |
+13 |     app: AppHandle,
+   |     ^^^ help: if this is 
+intentional, prefix it with an 
+underscore: `_app`
+
+warning: static `COUNTER` is 
+never used
+ --> src\uuid.rs:4:8
+  |
+4 | static COUNTER: AtomicU64 = 
+AtomicU64::new(0);
+  |        ^^^^^^^
+  |
+  = note: `#[warn(dead_code)]` 
+(part of `#[warn(unused)]`) on 
+by default
+
+warning: type alias 
+`EventSender` is never used
+  --> src\watcher.rs:21:6
+   |
+21 | type EventSender = 
+mpsc::UnboundedSender<(String, 
+PathBuf, Event)>;
+   |      ^^^^^^^^^^^
+
+warning: type alias 
+`EventReceiver` is never used
+  --> src\watcher.rs:22:6
+   |
+22 | type EventReceiver = mpsc::
+UnboundedReceiver<(String, 
+PathBuf, Event)>;
+   |      ^^^^^^^^^^^^^
+
+warning: function 
+`should_ignore` is never used
+  --> src\watcher.rs:76:4
+   |
+76 | fn should_ignore(path: 
+&Path) -> bool {
+   |    ^^^^^^^^^^^^^
+
+warning: `notion-md` (lib) 
+generated 13 warnings (run 
+`cargo fix --lib -p notion-md` 
+to apply 8 suggestions)
+    Finished `dev` profile 
+[unoptimized + debuginfo] 
+target(s) in 2.86s

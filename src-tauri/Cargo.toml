@@ -38,15 +38,13 @@ chrono = { version = "0.4", features = ["serde"] }
 # File system watcher (NOVO)
 notify = "6"
 notify-debouncer-mini = "0.4"
+walkdir = "2"
 
 # Async runtime
 tokio = { version = "1", features = ["full"] }
 
 # Utilities
-thiserror = "1"
 log = "0.4"
-env_logger = "0.11"
-walkdir = "2"
 
 [features]
 default = ["custom-protocol"]

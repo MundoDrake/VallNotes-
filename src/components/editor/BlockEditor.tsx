@@ -65,6 +65,15 @@ export function BlockEditor({ workspaceId, relativePath }: BlockEditorProps) {
     }
 
     loadNote();
+    loadNote();
+  }, [workspace, relativePath]);
+
+  // Debugging logs
+  useEffect(() => {
+    if (workspace) {
+      console.log("[BlockEditor] Workspace:", workspace.path);
+      console.log("[BlockEditor] Relative Path:", relativePath);
+    }
   }, [workspace, relativePath]);
 
   // Carregar folderConfig quando nota mudar
@@ -74,18 +83,18 @@ export function BlockEditor({ workspaceId, relativePath }: BlockEditorProps) {
         setIsLoadingConfig(false);
         return;
       }
-      
+
       setIsLoadingConfig(true);
       try {
         // Extrair pasta pai do relativePath
         const pathParts = relativePath.split('/');
         pathParts.pop(); // remove nome do arquivo
         const parentPath = pathParts.join('/');
-        
-        const folderPath = parentPath 
+
+        const folderPath = parentPath
           ? await join(workspace.path, parentPath)
           : workspace.path;
-        
+
         const config = await readFolderConfig(folderPath);
         setFolderConfig(config);
       } catch (error) {
@@ -95,21 +104,21 @@ export function BlockEditor({ workspaceId, relativePath }: BlockEditorProps) {
         setIsLoadingConfig(false);
       }
     }
-    
+
     loadFolderConfig();
   }, [workspace, relativePath]);
 
   // Handler para criar config padrão
   const handleCreateConfig = async () => {
     if (!workspace || !relativePath) return;
-    
+
     const pathParts = relativePath.split('/');
     pathParts.pop();
     const parentPath = pathParts.join('/');
-    const folderPath = parentPath 
+    const folderPath = parentPath
       ? await join(workspace.path, parentPath)
       : workspace.path;
-    
+
     const config = await createDefaultFolderConfig(folderPath);
     setFolderConfig(config);
   };
@@ -117,13 +126,13 @@ export function BlockEditor({ workspaceId, relativePath }: BlockEditorProps) {
   // Handler para atualizar propriedades
   const handlePropertiesChange = (properties: PropertyValue[]) => {
     if (!note) return;
-    
+
     const updatedNote: Note = {
       ...note,
       properties,
       updatedAt: new Date().toISOString(),
     };
-    
+
     setNote(updatedNote);
     debouncedSave(updatedNote);
   };

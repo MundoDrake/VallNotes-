@@ -6,7 +6,7 @@ import {
   renameWorkspace,
   selectWorkspaceFolder,
 } from "../services/workspace";
-import { scanWorkspace, reconcileWorkspace } from "../services/treeCrawler";
+import { scanWorkspace } from "../services/treeCrawler";
 import type { Workspace } from "../types";
 
 // ============================================
@@ -41,7 +41,7 @@ export function useWorkspaceStructure(workspaceId: string | null) {
     queryKey: workspaceKeys.structure(workspaceId || ""),
     queryFn: async () => {
       if (!workspaceId) return null;
-      
+
       const workspaces = await listWorkspaces();
       const workspace = workspaces.find((w) => w.id === workspaceId);
       if (!workspace) return null;
@@ -123,23 +123,6 @@ export function useScanWorkspace() {
         workspaceKeys.structure(workspace.id),
         (_) => scanWorkspace(workspace)
       );
-    },
-  });
-}
-
-// ============================================
-// MUTATION: RECONCILIAR WORKSPACE
-// ============================================
-
-export function useReconcileWorkspace() {
-  const queryClient = useQueryClient();
-
-  return useMutation({
-    mutationFn: async (workspace: Workspace) => {
-      return reconcileWorkspace(workspace);
-    },
-    onSuccess: (_, workspace) => {
-      queryClient.invalidateQueries({ queryKey: workspaceKeys.structure(workspace.id) });
     },
   });
 }

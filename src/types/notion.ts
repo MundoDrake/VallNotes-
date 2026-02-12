@@ -42,7 +42,7 @@ export interface FolderConfig {
 
 export interface PropertyValue {
   propertyId: string;
-  value: string | string[] | null;
+  value: string | string[] | number | boolean | null;
 }
 
 // ============================================
@@ -62,7 +62,7 @@ export const NoteMetaSchema = z.object({
 
 export const PropertyValueSchema = z.object({
   propertyId: z.string(),
-  value: z.union([z.string(), z.array(z.string()), z.null()]),
+  value: z.union([z.string(), z.array(z.string()), z.number(), z.boolean(), z.null()]),
 });
 
 export const NoteSchema = z.object({
@@ -123,20 +123,20 @@ export interface CacheEntry {
 export interface UIState {
   // Seleção
   selectedNoteId: NoteId | null;
-  
+
   // Sidebar
   sidebarOpen: boolean;
   sidebarWidth: number;
-  
+
   // Tema
   theme: "light" | "dark" | "system";
-  
+
   // Estados de UI
   isCreating: boolean;
   isDeleting: boolean;
   isEditorFocused: boolean;
   searchQuery: string;
-  
+
   // Ações
   selectNote: (id: NoteId | null) => void;
   toggleSidebar: () => void;

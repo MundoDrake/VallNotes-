@@ -1,6 +1,6 @@
 use tauri::Manager;
 use crate::backup::{BackupManager, BackupManifest};
-use std::path::Path;
+
 
 #[tauri::command]
 pub async fn create_backup(
@@ -10,7 +10,7 @@ pub async fn create_backup(
     let app_data_dir = app_handle.path().app_data_dir()
         .map_err(|e| format!("Failed to get app data dir: {:?}", e))?;
     
-    let db_path = app_data_dir.join("notionmd.db");
+    let db_path = app_data_dir.join("notionmd_v3.db");
     
     let backup_mgr = BackupManager::new(&app_data_dir);
     backup_mgr.create_backup(&db_path, &workspace_paths)

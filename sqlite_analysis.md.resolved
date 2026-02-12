@@ -1,0 +1,324 @@
+# Análise Completa: Servidor SQLite, Sistema de Scans e Conflitos
+
+> **Data:** 2026-02-11  
+> **Escopo:** Todos os arquivos de backend Rust (`src-tauri/src/`) e frontend TypeScript (`src/services/`, `src/stores/`)  
+> **Objetivo:** Apenas análise — nenhuma correção aplicada
+
+---
+
+## Resumo Executivo
+
+A aplicação possui **dois sistemas de dados paralelos e conflitantes**, resultado de uma migração incompleta de um modelo filesystem-based (v1/v2) para um modelo SQLite-only (v3). O frontend ainda opera predominantemente no modelo antigo, enquanto o backend Rust já implementa o modelo novo. Isso causa dados inconsistentes, código morto, e operações que nunca se conectam.
+
+---
+
+## 🔴 Problemas Críticos
+
+### 1. Dois Bancos de Dados SQLite Simultâneos
+
+| Aspecto | Backend Rust (novo) | Frontend TypeScript (legado) |
+|---------|-------------------|---------------------------|
+| **Arquivo** | `notionmd_v3.db` | `notionmd.db` |
+| **Biblioteca** | `rusqlite` (direto) | `@tauri-apps/plugin-sql` |
+| **Tabelas** | `items`, `item_content`, `relations`, `items_fts`, `workspaces`, `migration_status` | `notes_cache`, `file_cache`, `settings`, `cache_metadata`, `workspaces`, `favorite_folders` |
+| **Referências** | [lib.rs:75](file:///c:/Users/SrGui/Vallstrategy/notion-md/src-tauri/src/lib.rs#L75) | [database.ts:8](file:///c:/Users/SrGui/Vallstrategy/notion-md/src/services/database.ts#L8) |
+
+> [!CAUTION]
+> São **dois arquivos `.db` diferentes** em uso simultâneo. Os dados escritos pelo backend Rust (`notionmd_v3.db`) nunca aparecem no frontend, e vice-versa. Todo o CRUD do `api.ts` que chama `invoke()` escreve no banco v3, mas o sidebar/treeCrawler lê do filesystem diretamente, ignorando ambos os bancos.
+
+**Impacto:** Dados criados via `api.ts` (items, content, relations) ficam invisíveis na UI. A UI mostra apenas o que existe no filesystem.
+
+---
+
+### 2. Três Mecanismos de Storage de Workspaces em Conflito
+
+O sistema tem **3 formas diferentes** de armazenar workspaces, sem sincronização entre elas:
+
+| Mecanismo | Arquivo | Usado por |
+|-----------|---------|-----------|
+| **localStorage** | `notionmd-workspaces` | [database.ts:468-534](file:///c:/Users/SrGui/Vallstrategy/notion-md/src/services/database.ts#L468-L534) (funções `addWorkspace`, `getWorkspaces`, etc.) |
+| **Tabela SQL `workspaces`** (frontend) | `notionmd.db` | [database.ts:111-119](file:///c:/Users/SrGui/Vallstrategy/notion-md/src/services/database.ts#L111-L119) (tabela criada mas **nunca usada** — funções de workspace usam localStorage) |
+| **Tabela SQL `workspaces`** (Rust) | `notionmd_v3.db` | [db.rs:40-50](file:///c:/Users/SrGui/Vallstrategy/notion-md/src-tauri/src/db.rs#L40-L50) + [api.ts:142-150](file:///c:/Users/SrGui/Vallstrategy/notion-md/src/services/api.ts#L142-L150) (`workspaceApi`) |
+
+> [!WARNING]
+> A tabela `workspaces` no `notionmd.db` (frontend) é **criada mas nunca usada** — todas as operações foram migradas para localStorage. Porém, o backend Rust também tem sua própria tabela `workspaces` em `notionmd_v3.db`. Ninguém sincroniza os três.
+
+**Solução precisa:**
+1. **Eliminar o localStorage** para workspaces — usar uma única fonte de verdade
+2. **Escolher**: ou o Rust backend (`invoke` → `notionmd_v3.db`) ou o frontend plugin-sql (`notionmd.db`)
+3. **Recomendação**: Usar o Rust backend como fonte única, pois já tem foreign keys, triggers, e FTS5 integrados. Refatorar `database.ts` para delegar ao `api.ts` → `invoke()`
+
+---
+
+### 3. Scan do Filesystem Ignora Completamente o SQLite
+
+O fluxo atual do scan é:
+
+```mermaid
+graph LR
+    A["workspaceStore.initializeWorkspaces()"] --> B["initializeWorkspaces() → getWorkspaces()"]
+    B --> C["localStorage (lê workspaces)"]
+    A --> D["scanWorkspace(workspaceId)"]
+    D --> E["treeCrawler.scanWorkspace()"]
+    E --> F["readDir() recursivo no filesystem"]
+    F --> G["tree em memória (Zustand store)"]
+    
+    H["Rust Backend (notionmd_v3.db)"] -.->|"NUNCA CONSULTADO"| G
+    I["Frontend SQL (notionmd.db)"] -.->|"NUNCA CONSULTADO"| G
+```
+
+Referências:
+- [workspaceStore.ts:131-153](file:///c:/Users/SrGui/Vallstrategy/notion-md/src/stores/workspaceStore.ts#L131-L153) — `initializeWorkspaces` → scan FS
+- [treeCrawler.ts:16-30](file:///c:/Users/SrGui/Vallstrategy/notion-md/src/services/treeCrawler.ts#L16-L30) — `scanWorkspace` lê diretórios recursivamente
+- [treeCrawler.ts:115-135](file:///c:/Users/SrGui/Vallstrategy/notion-md/src/services/treeCrawler.ts#L115-L135) — extrai metadata de JSONs, mas **não grava no banco**
+
+**O scan apenas produz uma árvore em memória no Zustand** — não popula `file_cache`, `notes_cache`, nem `items`. Os dados de scan se perdem no refresh.
+
+**Solução precisa:**
+- Se o modelo é SQLite-only (v3): eliminar `treeCrawler.ts` e usar `api.ts` → `invoke('get_workspace_items')` para montar a árvore a partir da tabela `items`
+- Se o modelo é filesystem-based: eliminar todo o Rust backend e usar `treeCrawler.ts` + `database.ts` (file_cache) como cache
+
+---
+
+### 4. File Watcher Desativado com Comentários Falsos no Store
+
+O watcher em [watcher.rs:44-57](file:///c:/Users/SrGui/Vallstrategy/notion-md/src-tauri/src/watcher.rs#L44-L57) está **completamente desativado** — `start_watching` apenas loga e retorna `Ok(())`.
+
+Porém, o `workspaceStore.ts` contém múltiplos comentários dizendo `"Scan manual desabilitado - Rust watcher detecta e emite evento"` — isso é **falso**:
+
+- [workspaceStore.ts:162](file:///c:/Users/SrGui/Vallstrategy/notion-md/src/stores/workspaceStore.ts#L162)
+- [workspaceStore.ts:438](file:///c:/Users/SrGui/Vallstrategy/notion-md/src/stores/workspaceStore.ts#L438)
+- [workspaceStore.ts:452](file:///c:/Users/SrGui/Vallstrategy/notion-md/src/stores/workspaceStore.ts#L452)
+- [workspaceStore.ts:487](file:///c:/Users/SrGui/Vallstrategy/notion-md/src/stores/workspaceStore.ts#L487)
+- [workspaceStore.ts:529](file:///c:/Users/SrGui/Vallstrategy/notion-md/src/stores/workspaceStore.ts#L529)
+- [workspaceStore.ts:549](file:///c:/Users/SrGui/Vallstrategy/notion-md/src/stores/workspaceStore.ts#L549)
+- [workspaceStore.ts:559](file:///c:/Users/SrGui/Vallstrategy/notion-md/src/stores/workspaceStore.ts#L559)
+
+**Resultado:** Ao criar/renomear/deletar pastas e notas, a UI **não atualiza** porque:
+1. O scan manual pós-operação foi removido (baseado no comentário falso)
+2. O watcher Rust não está ativo (não emite eventos)
+3. O `reconcileAllWorkspaces` está deprecado e faz nada
+
+**Solução precisa:**
+- **Opção A** (simples): Restaurar o `scanWorkspace(workspaceId)` após cada operação de criação/renome/deleção no `workspaceStore.ts`
+- **Opção B** (ideal): Ativar o watcher real em `watcher.rs`, implementar event emission via `app_handle.emit()`, e processar eventos no frontend com `listen()`
+
+---
+
+## 🟡 Problemas Estruturais
+
+### 5. Trigger de `updated_at` Causa Loop Infinito Potencial
+
+Em [init.sql:164-170](file:///c:/Users/SrGui/Vallstrategy/notion-md/src-tauri/migrations/init.sql#L164-L170) e [db.rs:163-182](file:///c:/Users/SrGui/Vallstrategy/notion-md/src-tauri/src/db.rs#L163-L182):
+
+```sql
+CREATE TRIGGER items_update_timestamp
+AFTER UPDATE ON items
+BEGIN
+    UPDATE items SET updated_at = (strftime('%s', 'now') * 1000)
+    WHERE id = NEW.id;
+END;
+```
+
+Este trigger executa um `UPDATE` na mesma tabela (`items`) após qualquer `UPDATE`. Em SQLite, isso **não causa loop infinito** porque triggers não reativam recursivamente por padrão. Porém, esse trigger é **redundante e wasteful** porque:
+- O `update_item()` em `db.rs` já define `updated_at` explicitamente via parâmetro `?6`
+- O `update_item_properties()` já adiciona `updated_at` ao query dinâmico
+
+**Resultado:** Cada UPDATE executa **duas escritas** desnecessariamente (uma do código, outra do trigger).
+
+**Solução precisa:** Remover o trigger `items_update_timestamp` do `init.sql` e do `db.rs`, já que o código Rust já gerencia `updated_at`.
+
+---
+
+### 6. SQL Injection no `sort_by` Dinâmico
+
+Em [db.rs:322-325](file:///c:/Users/SrGui/Vallstrategy/notion-md/src-tauri/src/db.rs#L322-L325):
+
+```rust
+query.push_str(&format!(" ORDER BY {} {}",
+    filters.sort_by.as_deref().unwrap_or("updated_at"),
+    if filters.sort_desc { "DESC" } else { "ASC" }
+));
+```
+
+O `sort_by` vem diretamente do frontend (`ItemFilters.sort_by`) e é interpolado **sem sanitização** no SQL. Um atacante ou bug no frontend poderia injetar SQL arbitrário como `"updated_at; DROP TABLE items; --"`.
+
+**Solução precisa:** Validar `sort_by` contra uma whitelist de colunas permitidas:
+
+```rust
+let valid_columns = ["updated_at", "created_at", "title", "status", "priority", "due_date", "type"];
+let sort_column = filters.sort_by.as_deref().unwrap_or("updated_at");
+let safe_sort = if valid_columns.contains(&sort_column) { sort_column } else { "updated_at" };
+query.push_str(&format!(" ORDER BY {} {}", safe_sort, if filters.sort_desc { "DESC" } else { "ASC" }));
+```
+
+---
+
+### 7. `limit` Também Interpolado Sem Parametrização
+
+Em [db.rs:328-330](file:///c:/Users/SrGui/Vallstrategy/notion-md/src-tauri/src/db.rs#L328-L330):
+
+```rust
+if let Some(limit) = filters.limit {
+    query.push_str(&format!(" LIMIT {}", limit));
+}
+```
+
+Embora `limit` seja `i64` (e portanto não diretamente atacável por injection), a prática correta é usar parâmetro bind `?` para todas as entradas externas.
+
+---
+
+### 8. Schema Duplicado (init.sql vs create_tables)
+
+O schema está definido **em dois lugares** que podem divergir silenciosamente:
+- [init.sql](file:///c:/Users/SrGui/Vallstrategy/notion-md/src-tauri/migrations/init.sql) — arquivo de migração (253 linhas)
+- [db.rs create_tables()](file:///c:/Users/SrGui/Vallstrategy/notion-md/src-tauri/src/db.rs#L36-L196) — criação inline no Rust (160 linhas)
+
+O `init.sql` **nunca é executado** — o `lib.rs` chama `db.initialize()` → `create_tables()` que cria tudo inline. O `init.sql` é um artefato morto.
+
+Divergências já existentes:
+- `init.sql` tem 3 índices compostos extras: `idx_items_workspace_due`, `idx_items_parent_type`, `idx_items_created_desc`
+- `init.sql` tem views (`v_items_summary`, `v_backlinks`, `v_pending_tasks`) que `db.rs` não cria
+- `init.sql` tem trigger `items_update_timestamp` e `item_content_update_timestamp` — `db.rs` tem apenas o primeiro
+
+**Solução precisa:** Usar o `init.sql` como source of truth e executá-lo via `conn.execute_batch()` no `initialize()`, removendo toda a duplicação do `create_tables()`.
+
+---
+
+## 🟠 Código Legado / Morto
+
+### 9. Serviços Legados Ainda Ativos
+
+| Arquivo | Status | Descrição |
+|---------|--------|-----------|
+| [fileSystem.ts](file:///c:/Users/SrGui/Vallstrategy/notion-md/src/services/fileSystem.ts) | **LEGADO** | Opera no modelo `data/` + `.notion-md/` — incompatível com v3 |
+| [sync.ts](file:///c:/Users/SrGui/Vallstrategy/notion-md/src/services/sync.ts) | **LEGADO** | Sincroniza `notes_cache` com filesystem — incompatível com v3 |
+| [database.ts:269-360](file:///c:/Users/SrGui/Vallstrategy/notion-md/src/services/database.ts#L269-L360) | **LEGADO** | Operações de `notes_cache` — não usadas pela UI atual |
+| [database.ts:727-757](file:///c:/Users/SrGui/Vallstrategy/notion-md/src/services/database.ts#L727-L757) | **LEGADO** | `migrateLegacyVault()` — desabilitado em `workspace.ts:59` |
+
+Estes ainda são exportados via [index.ts](file:///c:/Users/SrGui/Vallstrategy/notion-md/src/services/index.ts) e podem causar confusão ou erros acidentais.
+
+---
+
+### 10. Dependência `@tauri-apps/plugin-sql` Sem Permissão de Capabilities
+
+O `database.ts` usa `@tauri-apps/plugin-sql`, mas [default.json](file:///c:/Users/SrGui/Vallstrategy/notion-md/src-tauri/capabilities/default.json) **não inclui** a permissão `sql:default`. Além disso, `tauri_plugin_sql` **não está registrado** em [lib.rs](file:///c:/Users/SrGui/Vallstrategy/notion-md/src-tauri/src/lib.rs#L17-L24) (nenhum `.plugin(tauri_plugin_sql::Builder::default().build())`).
+
+**Resultado:** Qualquer chamada ao `database.ts` que tente usar `Database.load()` vai **falhar em runtime** com um erro de plugin. Isso estava sendo tratado pelo user numa conversa anterior (conversa `56e7fd56`) como "Permission sql:default not found".
+
+**Solução precisa:**
+- Se o plugin-sql não é mais necessário (modelo v3), **remover** `@tauri-apps/plugin-sql` do `package.json` e toda a dependência de `database.ts`
+- Se necessário, adicionar `tauri-plugin-sql` ao `Cargo.toml`, registrar em `lib.rs`, e adicionar `"sql:default"` ao `default.json`
+
+---
+
+### 11. `Cargo.toml` Tem Dependências Não Utilizadas
+
+| Dependência | Status | Motivo |
+|-------------|--------|--------|
+| `notify` + `notify-debouncer-mini` | **Morta** | Watcher desativado, `RecommendedWatcher` importado mas nunca instanciado |
+| `sha2` + `hex` | **Morta** | `ConflictInfo` em models tem `db_content_hash`/`fs_content_hash` mas nenhum código calcula hashes |
+| `walkdir` | **Morta** | Nunca importado em nenhum arquivo |
+| `thiserror` | **Morta** | Nunca usado — erros são `String` via `.map_err()` |
+| `env_logger` | **Morta** | Nunca inicializado |
+
+---
+
+### 12. `Database.initialize()` é `async` Sem Necessidade
+
+Em [db.rs:14](file:///c:/Users/SrGui/Vallstrategy/notion-md/src-tauri/src/db.rs#L14), `initialize()` é marcado como `async` mas não contém nenhum `.await`. rusqlite é síncrono. O `async` só existe porque `lib.rs:81` o chama dentro de `block_on()`, mas isso é um **abuso** — um `block_on` com código síncrono dentro bloqueia a thread principal na inicialização.
+
+---
+
+## 📊 Mapa de Fluxo de Dados (Estado Atual)
+
+```mermaid
+graph TD
+    subgraph "Frontend (React/TS)"
+        WS["workspaceStore (Zustand)"]
+        TC["treeCrawler.ts"]
+        WFS["workspaceFs.ts"]
+        FS["fileSystem.ts (LEGADO)"]
+        SYNC["sync.ts (LEGADO)"]
+        DB_TS["database.ts"]
+        API["api.ts"]
+    end
+
+    subgraph "Storage"
+        LS["localStorage"]
+        SQL_OLD["notionmd.db (plugin-sql)"]
+        SQL_NEW["notionmd_v3.db (rusqlite)"]
+        DISK["Filesystem (JSON files)"]
+    end
+
+    subgraph "Backend Rust"
+        LIB["lib.rs"]
+        CMD["commands/"]
+        DB_RS["db.rs"]
+        WATCH["watcher.rs (DESATIVADO)"]
+    end
+
+    WS -->|"getWorkspaces()"| DB_TS
+    DB_TS -->|"localStorage"| LS
+    DB_TS -.->|"FALHA: plugin não registrado"| SQL_OLD
+
+    WS -->|"scanWorkspace()"| TC
+    TC -->|"readDir() recursivo"| DISK
+
+    WS -->|"createNote/createFolder"| WFS
+    WFS -->|"writeTextFile/mkdir"| DISK
+
+    API -->|"invoke()"| CMD
+    CMD -->|"CRUD items"| DB_RS
+    DB_RS -->|"rusqlite"| SQL_NEW
+
+    WS -.->|"NUNCA CHAMA"| API
+
+    style SQL_OLD fill:#ff6666,stroke:#cc0000
+    style LS fill:#ff9966,stroke:#cc6600
+    style FS fill:#999,stroke:#666
+    style SYNC fill:#999,stroke:#666
+    style WATCH fill:#999,stroke:#666
+```
+
+---
+
+## ✅ Decisão Arquitetural Necessária
+
+Antes de qualquer correção, é preciso decidir:
+
+### Opção A: SQLite-Only (v3 completo)
+- **Eliminar:** `treeCrawler.ts`, `fileSystem.ts`, `sync.ts`, `database.ts` (completo), `workspaceFs.ts`
+- **Usar:** `api.ts` → `invoke()` → Rust backend para tudo
+- **Sidebar:** Montar árvore a partir de `get_workspace_items` + `get_items_by_parent`
+- **Editor:** Salvar/carregar via `save_content`/`load_content`
+- **Esforço:** Alto — reescrever sidebar, editor integration, workspace creation
+
+### Opção B: Filesystem-First com Cache SQLite
+- **Eliminar:** Todo o backend Rust CRUD (`commands/`, `db.rs`, `models.rs`)
+- **Manter:** `treeCrawler.ts`, `workspaceFs.ts`
+- **Consertar:** `database.ts` para funcionar como cache real (popular `file_cache` pós-scan)
+- **Esforço:** Médio — precisa consertar o plugin-sql ou substituí-lo
+
+### Opção C: Híbrido (Recomendado)
+- **Filesystem** para armazenamento de arquivos JSON (portabilidade, transparência)
+- **Rust backend** para indexação, busca FTS5, e cache de metadata
+- **treeCrawler** alimenta o backend Rust via `invoke()` durante o scan
+- **Sidebar** lê do Rust backend (rápido) mas valida contra filesystem
+- **Esforço:** Médio-alto — melhor arquitetura long-term
+
+---
+
+## 📋 Prioridade de Resolução
+
+| # | Problema | Severidade | Esforço |
+|---|----------|-----------|---------|
+| 1 | Decidir arquitetura (A/B/C) | 🔴 Blocker | Decisão |
+| 2 | Eliminar storage triplo de workspaces | 🔴 Crítico | Baixo |
+| 3 | Restaurar refresh da UI pós-operações | 🔴 Crítico | Baixo |
+| 4 | Resolver plugin-sql vs rusqlite | 🔴 Crítico | Médio |
+| 5 | Fix SQL injection no `sort_by` | 🟡 Segurança | Baixo |
+| 6 | Unificar schema (init.sql vs db.rs) | 🟡 Manutenção | Baixo |
+| 7 | Remover trigger redundante | 🟢 Perf | Baixo |
+| 8 | Limpar dependências mortas do Cargo.toml | 🟢 Build | Baixo |
+| 9 | Remover código legado | 🟢 Cleanup | Médio |

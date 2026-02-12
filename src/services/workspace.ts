@@ -1,14 +1,6 @@
 import { open } from "@tauri-apps/plugin-dialog";
-import {
-  addWorkspace,
-  getWorkspaces,
-  updateWorkspaceOrder,
-  deleteWorkspace,
-  getWorkspace,
-  updateWorkspaceName,
-} from "./database";
+import { invoke } from "@tauri-apps/api/core";
 import type { Workspace } from "../types";
-import { createWorkspace } from "../types/workspace";
 
 // ============================================
 // SELEÇÃO DE WORKSPACE
@@ -31,74 +23,75 @@ export async function selectWorkspaceFolder(): Promise<string | null> {
   return null;
 }
 
+// ============================================
+// CRUD — Backend-Driven (Rust / invoke)
+// ============================================
+
 /**
- * Cria um novo workspace a partir de uma pasta selecionada
+ * Cria um novo workspace no backend Rust e retorna o objeto criado
  */
 export async function createNewWorkspace(
   name: string,
   path: string
 ): Promise<Workspace> {
-  // Obtém ordem atual (próximo número disponível)
   const existingWorkspaces = await getWorkspaces();
   const order = existingWorkspaces.length;
 
-  // Cria workspace
-  const workspace = createWorkspace(name, path, order);
+  const now = new Date().toISOString();
+  const workspace: Workspace = {
+    id: crypto.randomUUID(),
+    name,
+    path,
+    orderIndex: order,
+    createdAt: now,
+    updatedAt: now,
+  };
 
-  // Salva no banco
-  await addWorkspace(workspace);
-
+  await invoke("create_workspace", { workspace });
   return workspace;
 }
 
 /**
- * Migra dados legados (vault_path) para novo sistema
- * Deve ser chamado na inicialização do app
+ * Inicializa workspaces — lê do backend Rust
  */
 export async function initializeWorkspaces(): Promise<Workspace[]> {
-  // TODO: Migração legada desabilitada (usa plugin SQL)
-  // await migrateLegacyVault();
-
-  // Retorna todos os workspaces
   return getWorkspaces();
 }
 
-// ============================================
-// OPERAÇÕES CRUD
-// ============================================
-
 /**
- * Lista todos os workspaces
+ * Lista todos os workspaces do backend Rust
  */
 export async function listWorkspaces(): Promise<Workspace[]> {
   return getWorkspaces();
 }
 
 /**
- * Obtém um workspace específico
+ * Lista todos os workspaces (Rust backend)
+ */
+export async function getWorkspaces(): Promise<Workspace[]> {
+  return invoke<Workspace[]>("get_workspaces");
+}
+
+/**
+ * Obtém um workspace específico por ID
  */
 export async function getWorkspaceById(id: string): Promise<Workspace | null> {
-  return getWorkspace(id);
+  const workspaces = await getWorkspaces();
+  return workspaces.find((w) => w.id === id) || null;
 }
 
 /**
- * Renomeia um workspace
+ * Renomeia um workspace no backend Rust
  */
 export async function renameWorkspace(id: string, newName: string): Promise<void> {
-  await updateWorkspaceName(id, newName);
+  await invoke("rename_workspace", { id, newName });
 }
 
 /**
- * Remove um workspace
+ * Remove um workspace do backend Rust
  */
 export async function removeWorkspace(id: string): Promise<void> {
-  await deleteWorkspace(id);
-
-  // Reordena workspaces restantes
-  const remaining = await getWorkspaces();
-  for (let i = 0; i < remaining.length; i++) {
-    await updateWorkspaceOrder(remaining[i].id, i);
-  }
+  await invoke("delete_workspace", { id });
 }
 
 /**
@@ -106,7 +99,7 @@ export async function removeWorkspace(id: string): Promise<void> {
  */
 export async function reorderWorkspaces(workspaceIds: string[]): Promise<void> {
   for (let i = 0; i < workspaceIds.length; i++) {
-    await updateWorkspaceOrder(workspaceIds[i], i);
+    await invoke("update_workspace_order", { id: workspaceIds[i], order: i });
   }
 }
 

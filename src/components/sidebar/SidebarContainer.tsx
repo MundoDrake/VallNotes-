@@ -7,24 +7,22 @@ import { SettingsModal } from "../settings/SettingsModal";
 
 export function SidebarContainer() {
   // Store state
-  const {
-    workspaces,
-    isLoadingWorkspaces,
-    isLoadingStructure,
-    initializeWorkspaces,
-  } = useWorkspaceStore();
+  // Store state with atomic selectors to prevent re-renders
+  const workspaces = useWorkspaceStore(state => state.workspaces);
+  const isLoadingWorkspaces = useWorkspaceStore(state => state.isLoadingWorkspaces);
+  const isLoadingStructure = useWorkspaceStore(state => state.isLoadingStructure);
 
   // Local state
   const [showQuickMenu, setShowQuickMenu] = useState(false);
   const [showSettings, setShowSettings] = useState(false);
-  
+
   // Ref para detectar clique fora do menu
   const menuRef = useRef<HTMLDivElement>(null);
 
-  // Inicializa workspaces ao montar
-  useEffect(() => {
-    initializeWorkspaces();
-  }, [initializeWorkspaces]);
+  // Inicializa workspaces ao montar - REMOVIDO (App.tsx já faz isso)
+  // useEffect(() => {
+  //   initializeWorkspaces();
+  // }, [initializeWorkspaces]);
 
   // Log quando workspaces mudam
   useEffect(() => {
@@ -34,7 +32,7 @@ export function SidebarContainer() {
   // Fecha menu ao clicar fora (usa click em vez de mousedown para evitar conflitos)
   useEffect(() => {
     if (!showQuickMenu) return;
-    
+
     const handleClickOutside = (event: MouseEvent) => {
       if (menuRef.current && !menuRef.current.contains(event.target as Node)) {
         setShowQuickMenu(false);
@@ -74,7 +72,7 @@ export function SidebarContainer() {
               <Library className="w-5 h-5 text-gray-700 dark:text-gray-300" />
               <h2 className="text-sm font-medium text-gray-700 dark:text-gray-300">Workspaces</h2>
             </div>
-            
+
             {/* Botão de Configurações */}
             <button
               onClick={handleOpenSettings}
@@ -136,9 +134,9 @@ export function SidebarContainer() {
       </aside>
 
       {/* Modal de Configurações */}
-      <SettingsModal 
-        isOpen={showSettings} 
-        onClose={() => setShowSettings(false)} 
+      <SettingsModal
+        isOpen={showSettings}
+        onClose={() => setShowSettings(false)}
       />
     </>
   );

@@ -1,173 +1,132 @@
-import { readDir, exists, readTextFile } from "@tauri-apps/plugin-fs";
-import { join } from "@tauri-apps/api/path";
-import type { FileSystemNode, Workspace } from "../types";
-import { shouldIgnoreFile, createFileSystemNode } from "../types/workspace";
+import { scanApi, itemApi } from "./api";
+import type { FileSystemNode, Workspace, Item } from "../types";
+import { createFileSystemNode } from "../types/workspace";
 
-// ============================================
-// VARREDURA DE WORKSPACE (SEM CACHE SQL)
-// ============================================
+// Helper para determinar separador de caminho
+const getSeparator = (path: string) => path.includes("\\") ? "\\" : "/";
 
 /**
- * Escaneia um workspace inteiro e retorna a estrutura de arquivos
- * AGORA: Sem cache SQL - escaneia sistema de arquivos diretamente
+ * Scans a workspace by delegating to the Rust backend.
+ * The backend scans the filesystem and updates the SQLite DB.
+ * Then we fetch items from DB and reconstruct the FileSystemNode tree.
+ * This ensures "Single Source of Truth" is the DB, populated by FS scan.
  */
 export async function scanWorkspace(workspace: Workspace): Promise<FileSystemNode[]> {
-  console.log("[treeCrawler] Iniciando scan do workspace:", workspace.name);
-  
-  // Escaneia diretório raiz
-  const rootNodes = await scanDirectory(workspace.path, workspace.id, workspace.path);
-  
-  console.log("[treeCrawler] Scan completo. Nós encontrados:", rootNodes.length);
-  
-  // Ordena nós
-  return sortNodes(rootNodes);
-}
-
-/**
- * Varredura recursiva de um diretório
- */
-async function scanDirectory(
-  dirPath: string,
-  workspaceId: string,
-  workspacePath: string
-): Promise<FileSystemNode[]> {
-  // Verifica se diretório existe
-  if (!(await exists(dirPath))) {
-    return [];
-  }
+  // const timerLabel = `[treeCrawler] scanWorkspace ${workspace.id}`;
+  // console.time(timerLabel);
 
   try {
-    const entries = await readDir(dirPath);
-    const nodes: FileSystemNode[] = [];
+    // 1. Trigger Rust Scan (Updates SQLite items table from FS)
+    await scanApi.scanWorkspace(workspace.id);
 
-    for (const entry of entries) {
-      // Ignora arquivos/pastas do sistema
-      if (shouldIgnoreFile(entry.name)) {
-        continue;
+    // 2. Fetch Items from SQLite (Single Source of Truth)
+    const items = await itemApi.getWorkspaceItems(workspace.id);
+
+    // 3. Reconstruct Tree Structure in memory for UI
+    const tree = buildTree(items, workspace);
+
+    // console.timeEnd(timerLabel);
+    console.log(`[treeCrawler] Scan complete. Loaded ${items.length} items.`);
+    return tree;
+  } catch (error) {
+    console.error("[treeCrawler] Scan error:", error);
+    return [];
+  }
+}
+
+function buildTree(items: Item[], workspace: Workspace): FileSystemNode[] {
+  const separator = getSeparator(workspace.path);
+
+  // Filter out hidden/system items (safety net for .folder-config.json etc.)
+  const filteredItems = items.filter(i => {
+    const title = i.title || '';
+    if (title.startsWith('.')) return false; // Hidden files
+    return true;
+  });
+
+  // Group children by parentId
+  const childrenMap = new Map<string | null, Item[]>();
+  filteredItems.forEach(i => {
+    const pid = i.parentId || null;
+    if (!childrenMap.has(pid)) childrenMap.set(pid, []);
+    childrenMap.get(pid)!.push(i);
+  });
+
+  // Validar se title existe e sanitizar
+  const getFileName = (item: Item): string => {
+    const title = item.title || 'Untitled';
+    if (item.type === 'file' && !title.endsWith('.json')) {
+      return `${title}.json`;
+    }
+    return title;
+  };
+
+  function convertItem(item: Item, parentPath: string): FileSystemNode {
+    // Get _relativePath from properties if available
+    const relativePath = (item.properties as any)?._relativePath;
+
+    let absolutePath: string;
+    let name = getFileName(item);
+
+    if (relativePath) {
+      // Use trusted relative path from backend
+      const cleanBase = workspace.path.endsWith(separator) ? workspace.path.slice(0, -1) : workspace.path;
+      absolutePath = `${cleanBase}${separator}${relativePath}`.replace(/\//g, separator).replace(/\\/g, separator);
+      // Ensure name matches the end of relative path (truth source)
+      const parts = relativePath.split(/[/\\]/);
+      if (parts.length > 0) {
+        name = parts[parts.length - 1];
       }
-
-      const absolutePath = await join(dirPath, entry.name);
-
-      if (entry.isDirectory) {
-        // É uma pasta
-        const folderNode = createFileSystemNode(
-          absolutePath,
-          entry.name,
-          "folder",
-          workspaceId,
-          workspacePath
-        );
-
-        // Escaneia recursivamente
-        const children = await scanDirectory(absolutePath, workspaceId, workspacePath);
-        folderNode.children = sortNodes(children);
-
-        nodes.push(folderNode);
-      } else if (entry.isFile && entry.name.endsWith(".json")) {
-        // É um arquivo de nota
-        const fileNode = createFileSystemNode(
-          absolutePath,
-          entry.name,
-          "file",
-          workspaceId,
-          workspacePath
-        );
-
-        // Extrai metadados da nota
-        const noteMeta = await extractNoteMeta(absolutePath);
-        if (noteMeta) {
-          fileNode.noteMeta = noteMeta;
-        }
-
-        nodes.push(fileNode);
-      }
+    } else {
+      // Fallback: Construct absolute path manually (legacy/unscanned items)
+      const cleanParent = parentPath.endsWith(separator) ? parentPath.slice(0, -1) : parentPath;
+      absolutePath = `${cleanParent}${separator}${name}`;
     }
 
-    return nodes;
-  } catch (error) {
-    console.error(`[treeCrawler] Erro ao escanear ${dirPath}:`, error);
-    return [];
-  }
-}
+    const node = createFileSystemNode(
+      absolutePath,
+      name,
+      item.type as 'folder' | 'file',
+      workspace.id,
+      workspace.path
+    );
 
-/**
- * Extrai metadados de um arquivo JSON de nota
- */
-async function extractNoteMeta(filePath: string): Promise<{ 
-  title: string; 
-  updatedAt: string; 
-  blockCount: number;
-} | null> {
-  try {
-    const content = await readTextFile(filePath);
-    const data = JSON.parse(content);
+    // Copy _hasFolderConfig from item properties to node
+    if ((item.properties as any)?._hasFolderConfig) {
+      (node as any)._hasFolderConfig = true;
+    }
 
-    if (data.title && data.updatedAt && Array.isArray(data.blocks)) {
-      return {
-        title: data.title,
-        updatedAt: data.updatedAt,
-        blockCount: data.blocks.length,
+    // Recursively add children if folder
+    if (item.type === 'folder') {
+      const children = childrenMap.get(item.id) || [];
+      node.children = children
+        .map(c => convertItem(c, absolutePath))
+        .sort(sortNodes);
+    }
+
+    // Add metadata for file (extracted from DB item properties)
+    if (item.type === 'file') {
+      node.noteMeta = {
+        title: item.title || name.replace('.json', ''),
+        updatedAt: item.updatedAt ? new Date(item.updatedAt).toISOString() : new Date().toISOString(),
+        blockCount: 0 // TODO: Add column for block_count in items table or extract from content
       };
     }
-  } catch (error) {
-    console.warn(`[treeCrawler] Falha ao extrair meta de ${filePath}:`, error);
+
+    return node;
   }
 
-  return null;
+  // Process root items (parentId is null)
+  const rootItems = childrenMap.get(null) || [];
+
+  return rootItems
+    .map(i => convertItem(i, workspace.path))
+    .sort(sortNodes);
 }
 
-/**
- * Ordena nós: pastas primeiro, depois arquivos, ambos alfabeticamente
- */
-function sortNodes(nodes: FileSystemNode[]): FileSystemNode[] {
-  return nodes.sort((a, b) => {
-    // Pastas primeiro
-    if (a.type === "folder" && b.type === "file") return -1;
-    if (a.type === "file" && b.type === "folder") return 1;
-    
-    // Depois alfabeticamente
-    return a.name.localeCompare(b.name);
-  });
-}
-
-/**
- * Encontra um nó na árvore pelo caminho
- */
-export function findNodeInTree(
-  nodes: FileSystemNode[],
-  path: string
-): FileSystemNode | null {
-  for (const node of nodes) {
-    if (node.path === path) {
-      return node;
-    }
-    
-    if (node.children) {
-      const found = findNodeInTree(node.children, path);
-      if (found) return found;
-    }
-  }
-  
-  return null;
-}
-
-/**
- * Reconciliação simplificada (sem cache SQL)
- * Apenas re-escaneia o workspace
- */
-export async function reconcileWorkspace(workspace: Workspace): Promise<{
-  added: string[];
-  removed: string[];
-  modified: string[];
-}> {
-  console.log("[treeCrawler] Reconciliando workspace:", workspace.name);
-  
-  // Simplificado: apenas re-escaneia
-  await scanWorkspace(workspace);
-  
-  return {
-    added: [],
-    removed: [],
-    modified: [],
-  };
+function sortNodes(a: FileSystemNode, b: FileSystemNode): number {
+  // Folders first
+  if (a.type !== b.type) return a.type === 'folder' ? -1 : 1;
+  // Alphabetical
+  return a.name.localeCompare(b.name);
 }

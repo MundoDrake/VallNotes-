@@ -1,7 +1,7 @@
-import { useState, useEffect, useMemo, memo, useCallback } from "react";
+import { useState, useMemo, memo, useCallback } from "react";
 import { ChevronRight, ChevronDown, Folder, FileText, MoreVertical, FolderPlus, FilePlus, Edit3, Trash2, Box, LayoutGrid, Settings } from "lucide-react";
 import { useWorkspaceStore } from "../../stores/workspaceStore";
-import { readFolderConfig, createDefaultFolderConfig } from "../../services/folderConfig";
+import { createDefaultFolderConfig } from "../../services/folderConfig";
 import type { FileSystemNode } from "../../types";
 
 interface FileSystemItemProps {
@@ -12,8 +12,8 @@ interface FileSystemItemProps {
 
 // Seletores otimizados para evitar re-renderizações
 const useIsExpanded = (path: string) => useWorkspaceStore(useCallback(state => state.expandedFolders.has(path), [path]));
-const useIsActive = (workspaceId: string, relativePath: string) => useWorkspaceStore(useCallback(state => 
-  state.activeWorkspaceId === workspaceId && state.activeFilePath === relativePath, 
+const useIsActive = (workspaceId: string, relativePath: string) => useWorkspaceStore(useCallback(state =>
+  state.activeWorkspaceId === workspaceId && state.activeFilePath === relativePath,
   [workspaceId, relativePath]
 ));
 const useIsRenaming = (path: string) => useWorkspaceStore(useCallback(state => state.renamingItem?.path === path, [path]));
@@ -31,7 +31,7 @@ export const FileSystemItem = memo(function FileSystemItem({ node, level, folder
   const startRenaming = useWorkspaceStore(useCallback(state => state.startRenaming, []));
   const cancelRenaming = useWorkspaceStore(useCallback(state => state.cancelRenaming, []));
   const confirmRename = useWorkspaceStore(useCallback(state => state.confirmRename, []));
-  
+
   // Valores computados com seletores específicos
   const isExpanded = useIsExpanded(node.path);
   const isActive = useIsActive(node.workspaceId, node.relativePath);
@@ -39,45 +39,19 @@ export const FileSystemItem = memo(function FileSystemItem({ node, level, folder
 
   // Local state
   const [showMenu, setShowMenu] = useState(false);
-  const [hasFolderConfigLocal, setHasFolderConfigLocal] = useState<boolean | null>(null);
   const [renameValue, setRenameValue] = useState("");
 
-  // Usa cache do pai se disponível, senão carrega localmente
+  // Read folder config status from the cached flag (set by treeCrawler during scan)
+  // No file I/O needed — this is instant
   const hasFolderConfig = useMemo(() => {
     if (node.type !== 'folder') return false;
+    // Check parent cache first
     if (folderConfigs?.has(node.path)) {
       return folderConfigs.get(node.path)!;
     }
-    return hasFolderConfigLocal ?? false;
-  }, [node.type, node.path, folderConfigs, hasFolderConfigLocal]);
-
-  // Verifica se pasta tem folder-config.json (apenas se não temos do pai)
-  useEffect(() => {
-    if (node.type !== 'folder') return;
-    if (folderConfigs?.has(node.path)) return; // Já temos do cache do pai
-    
-    let isMounted = true;
-    
-    // Carrega config imediatamente sem delay
-    const loadConfig = async () => {
-      try {
-        const config = await readFolderConfig(node.path);
-        if (isMounted) {
-          setHasFolderConfigLocal(!!config);
-        }
-      } catch {
-        if (isMounted) {
-          setHasFolderConfigLocal(false);
-        }
-      }
-    };
-    
-    loadConfig();
-
-    return () => {
-      isMounted = false;
-    };
-  }, [node.path, node.type, folderConfigs]);
+    // Read from the cached flag embedded by treeCrawler
+    return !!(node as any)._hasFolderConfig;
+  }, [node.type, node.path, folderConfigs, (node as any)._hasFolderConfig]);
 
   // Indentação reduzida para sidebar compacta
   const paddingLeft = level * 8 + 4;
@@ -97,7 +71,9 @@ export const FileSystemItem = memo(function FileSystemItem({ node, level, folder
       e.stopPropagation();
       return;
     }
-    
+
+    console.log("[FileSystemItem] Selecionado:", node.name, node.type, node.relativePath);
+
     if (node.type === "file") {
       selectFile(node.workspaceId, node.relativePath);
     } else {
@@ -138,21 +114,26 @@ export const FileSystemItem = memo(function FileSystemItem({ node, level, folder
 
   // Handler: Renomear (usando estado global)
   const handleRenameSubmit = () => {
+    console.log("[FileSystemItem] Submitting rename:", renameValue);
     confirmRename(renameValue);
   };
 
   const handleRenameKeyDown = (e: React.KeyboardEvent) => {
     if (e.key === 'Enter') {
+      e.preventDefault(); // Prevent default behavior
+      e.stopPropagation();
       handleRenameSubmit();
     } else if (e.key === 'Escape') {
+      e.preventDefault();
+      e.stopPropagation();
       cancelRenaming();
     }
   };
 
   // Handler: Iniciar renome manual
   const handleStartRename = () => {
-    const displayName = node.type === 'file' && node.noteMeta 
-      ? node.noteMeta.title 
+    const displayName = node.type === 'file' && node.noteMeta
+      ? node.noteMeta.title
       : node.name.replace(/\.json$/, "");
     setRenameValue(displayName);
     startRenaming(node.path, node.type, false, displayName);
@@ -168,17 +149,21 @@ export const FileSystemItem = memo(function FileSystemItem({ node, level, folder
       try {
         await deleteItem(node.workspaceId, node.path);
       } catch (error) {
+        console.error("Erro ao deletar:", error);
         alert(`Erro ao deletar ${itemType}`);
       }
     }
     setShowMenu(false);
   };
 
+  const scanWorkspace = useWorkspaceStore(useCallback(state => state.scanWorkspace, []));
+
   // Handler: Configurar propriedades da pasta
   const handleCreateFolderConfig = async () => {
     try {
       await createDefaultFolderConfig(node.path);
-      setHasFolderConfigLocal(true);
+      // Trigger scan to detect the new config file and update _hasFolderConfig in DB/Tree
+      await scanWorkspace(node.workspaceId);
       alert("Propriedades configuradas! Agora você pode usar 'Abrir Tabela'");
     } catch (error) {
       alert(`Erro ao configurar propriedades: ${error instanceof Error ? error.message : "Erro desconhecido"}`);
@@ -192,10 +177,10 @@ export const FileSystemItem = memo(function FileSystemItem({ node, level, folder
       {/* Item Row - Compacto */}
       <div
         className={`group flex items-center gap-0.5 py-0.5 pr-1 cursor-pointer select-none
-                   ${isActive 
-                     ? "bg-blue-50 dark:bg-blue-900/20 text-blue-700 dark:text-blue-300" 
-                     : "hover:bg-gray-50 dark:hover:bg-gray-800 text-gray-600 dark:text-gray-400"
-                   }`}
+                   ${isActive
+            ? "bg-blue-50 dark:bg-blue-900/20 text-blue-700 dark:text-blue-300"
+            : "hover:bg-gray-50 dark:hover:bg-gray-800 text-gray-600 dark:text-gray-400"
+          }`}
         style={{ paddingLeft: `${paddingLeft}px` }}
         onClick={handleSelect}
       >
@@ -240,7 +225,7 @@ export const FileSystemItem = memo(function FileSystemItem({ node, level, folder
                        text-xs text-gray-900 dark:text-white outline-none min-w-0"
           />
         ) : (
-          <span 
+          <span
             className="flex-1 text-xs truncate select-none ml-0.5 cursor-text hover:text-gray-800 dark:hover:text-gray-200"
             onDoubleClick={(e) => {
               e.stopPropagation();

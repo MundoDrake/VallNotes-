@@ -10,8 +10,9 @@ interface WorkspaceBlockProps {
 }
 
 // Seletor otimizado para estrutura do workspace
-const useWorkspaceStructure = (workspaceId: string) => 
-  useWorkspaceStore(useCallback(state => state.workspaceStructures[workspaceId] || [], [workspaceId]));
+const EMPTY_ARRAY: any[] = [];
+const useWorkspaceStructure = (workspaceId: string) =>
+  useWorkspaceStore(useCallback(state => state.workspaceStructures[workspaceId] || EMPTY_ARRAY, [workspaceId]));
 
 export function WorkspaceBlock({ workspace, isLoading }: WorkspaceBlockProps) {
   // Store actions - estabilizados
@@ -19,7 +20,7 @@ export function WorkspaceBlock({ workspace, isLoading }: WorkspaceBlockProps) {
   const createNote = useWorkspaceStore(useCallback(state => state.createNote, []));
   const renameWorkspace = useWorkspaceStore(useCallback(state => state.renameWorkspace, []));
   const removeWorkspace = useWorkspaceStore(useCallback(state => state.removeWorkspace, []));
-  
+
   // Estrutura com seletor específico
   const structure = useWorkspaceStructure(workspace.id);
 
@@ -60,7 +61,7 @@ export function WorkspaceBlock({ workspace, isLoading }: WorkspaceBlockProps) {
       // Cria nota com título padrão
       const title = "Nova Nota";
       const relativePath = await createNote(workspace.id, null, title);
-      
+
       // Seleciona a nota imediatamente
       const { selectFile } = useWorkspaceStore.getState();
       selectFile(workspace.id, relativePath);
@@ -137,6 +138,7 @@ export function WorkspaceBlock({ workspace, isLoading }: WorkspaceBlockProps) {
             autoFocus
             className="flex-1 bg-white dark:bg-gray-800 border border-blue-500 rounded px-1 py-0
                        text-xs text-gray-900 dark:text-white outline-none min-w-0"
+            aria-label="Nome do workspace"
           />
         ) : (
           <span
@@ -159,6 +161,8 @@ export function WorkspaceBlock({ workspace, isLoading }: WorkspaceBlockProps) {
             onClick={() => setShowMenu(!showMenu)}
             className="p-0.5 text-gray-300 hover:text-gray-500 dark:hover:text-gray-400
                        opacity-0 group-hover:opacity-100 transition-opacity rounded"
+            aria-label="Opções do workspace"
+            title="Opções"
           >
             <MoreVertical className="w-3 h-3" />
           </button>

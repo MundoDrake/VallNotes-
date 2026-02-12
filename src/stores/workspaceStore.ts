@@ -36,26 +36,26 @@ interface RenamingItem {
 }
 
 interface WorkspaceState {
-  // Workspaces
+  // Workspaces (source of truth: Rust backend SQLite)
   workspaces: Workspace[];
   isLoadingWorkspaces: boolean;
   workspacesError: string | null;
 
-  // Estruturas de arquivos (cache em memória)
-  workspaceStructures: Record<string, FileSystemNode[]>; // workspaceId -> tree
-  isLoadingStructure: Record<string, boolean>; // workspaceId -> loading
+  // Estruturas de arquivos (cache em memória, populado via FS scan)
+  workspaceStructures: Record<string, FileSystemNode[]>;
+  isLoadingStructure: Record<string, boolean>;
 
-  // Estado da UI
-  expandedFolders: Set<string>; // Set de paths absolutos
-  activeFilePath: string | null; // Caminho relativo codificado
+  // Estado da UI (persistido em localStorage)
+  expandedFolders: Set<string>;
+  activeFilePath: string | null;
   activeWorkspaceId: string | null;
-  
+
   // Estado da visualização de projeto (Table/Kanban)
   projectView: ProjectViewState | null;
-  
+
   // Estado da visualização Explorer
   explorerView: ExplorerViewState | null;
-  
+
   // Estado de renome
   renamingItem: RenamingItem | null;
 
@@ -68,7 +68,6 @@ interface WorkspaceState {
 
   // Ações de estrutura
   scanWorkspace: (workspaceId: string) => Promise<void>;
-  reconcileAllWorkspaces: () => Promise<void>;
 
   // Ações de UI
   toggleFolder: (path: string) => void;
@@ -76,17 +75,17 @@ interface WorkspaceState {
   collapseFolder: (path: string) => void;
   selectFile: (workspaceId: string, relativePath: string) => void;
   clearSelection: () => void;
-  
+
   // Ações de visualização de projeto
   openProjectView: (folderPath: string, folderRelativePath: string, folderName: string, view?: 'table' | 'kanban') => void;
   closeProjectView: () => void;
-  
+
   // Ações de navegação Explorer
   navigateToFolder: (folderPath: string, folderRelativePath: string, folderName: string) => void;
   navigateUp: () => void;
   navigateToRoot: () => void;
   closeExplorerView: () => void;
-  
+
   // Ações de renome
   startRenaming: (path: string, type: 'folder' | 'file', isNew: boolean, suggestedName: string) => void;
   cancelRenaming: () => void;
@@ -95,17 +94,19 @@ interface WorkspaceState {
   // Ações de arquivo/pasta (LEGACY - com popup)
   createFolder: (workspaceId: string, parentPath: string | null, folderName: string) => Promise<void>;
   createNote: (workspaceId: string, parentPath: string | null, title: string) => Promise<string>;
-  
-  // Ações de arquivo/pasta (NOVO - com rename automático)
+
+  // Ações de arquivo/pasta (com rename automático)
   createFolderWithRename: (workspaceId: string, parentPath: string | null) => Promise<string>;
   createNoteWithRenameAndOpen: (workspaceId: string, parentPath: string | null) => Promise<void>;
-  
+
   renameItem: (workspaceId: string, itemPath: string, newName: string) => Promise<void>;
   deleteItem: (workspaceId: string, itemPath: string) => Promise<void>;
 }
 
 // ============================================
-// STORE COM PERSISTÊNCIA
+// STORE
+// localStorage persiste APENAS estado de UI (expandedFolders, activeFile, etc.)
+// Dados de workspace vêm EXCLUSIVAMENTE do backend Rust (SQLite)
 // ============================================
 
 export const useWorkspaceStore = create<WorkspaceState>()(
@@ -132,22 +133,17 @@ export const useWorkspaceStore = create<WorkspaceState>()(
         console.log("[workspaceStore] initializeWorkspaces iniciado");
         set({ isLoadingWorkspaces: true, workspacesError: null });
         try {
+          // Lê workspaces do backend Rust (SQLite)
           const workspaces = await initializeWorkspaces();
           console.log("[workspaceStore] Workspaces carregados:", workspaces.length);
           set({ workspaces, isLoadingWorkspaces: false });
-          console.log("[workspaceStore] Store atualizada com", workspaces.length, "workspaces");
 
-          // Scan inicial para carregar estrutura existente (apenas na inicialização)
-          // Depois o watcher cuida das atualizações
-          console.log("[workspaceStore] Iniciando scan inicial...");
+          // Scan filesystem para cada workspace (popula cache em memória)
           for (const workspace of workspaces) {
-            try {
-              await get().scanWorkspace(workspace.id);
-            } catch (err) {
-              console.error(`[workspaceStore] Erro no scan inicial ${workspace.name}:`, err);
-            }
+            get().scanWorkspace(workspace.id).catch((err) => {
+              console.error(`[workspaceStore] Scan error ${workspace.name}:`, err);
+            });
           }
-          console.log("[workspaceStore] Scan inicial completo!");
         } catch (error) {
           console.error("[workspaceStore] Erro ao inicializar workspaces:", error);
           set({
@@ -159,13 +155,16 @@ export const useWorkspaceStore = create<WorkspaceState>()(
 
       addWorkspace: async (name: string, path: string) => {
         try {
+          // Cria workspace no backend Rust (SQLite)
           const workspace = await createNewWorkspace(name, path);
           set((state) => ({
             workspaces: [...state.workspaces, workspace],
           }));
 
-          // NOTA: Scan manual desabilitado - Rust watcher detecta e emite evento
-          console.log("[workspaceStore] Watcher sera iniciado para novo workspace:", workspace.name);
+          // Scan do novo workspace para popular a sidebar
+          get().scanWorkspace(workspace.id).catch((err) => {
+            console.error(`[workspaceStore] Scan error ${workspace.name}:`, err);
+          });
         } catch (error) {
           console.error("Erro ao adicionar workspace:", error);
           throw error;
@@ -174,6 +173,7 @@ export const useWorkspaceStore = create<WorkspaceState>()(
 
       removeWorkspace: async (id: string) => {
         try {
+          // Remove workspace do backend Rust (SQLite)
           await removeWorkspace(id);
           set((state) => {
             const newStructures = { ...state.workspaceStructures };
@@ -193,6 +193,7 @@ export const useWorkspaceStore = create<WorkspaceState>()(
 
       renameWorkspace: async (id: string, newName: string) => {
         try {
+          // Renomeia workspace no backend Rust (SQLite)
           await renameWorkspace(id, newName);
           set((state) => ({
             workspaces: state.workspaces.map((w) => (w.id === id ? { ...w, name: newName } : w)),
@@ -205,6 +206,7 @@ export const useWorkspaceStore = create<WorkspaceState>()(
 
       refreshWorkspaces: async () => {
         try {
+          // Re-lê workspaces do backend Rust (SQLite)
           const workspaces = await listWorkspaces();
           set({ workspaces });
         } catch (error) {
@@ -219,12 +221,17 @@ export const useWorkspaceStore = create<WorkspaceState>()(
         const workspace = get().workspaces.find((w) => w.id === workspaceId);
         if (!workspace) return;
 
-        set((state) => ({
-          isLoadingStructure: { ...state.isLoadingStructure, [workspaceId]: true },
-          workspacesError: null,
-        }));
+        // Show loading only if no cached data
+        const hasCachedData = (get().workspaceStructures[workspaceId] || []).length > 0;
+        if (!hasCachedData) {
+          set((state) => ({
+            isLoadingStructure: { ...state.isLoadingStructure, [workspaceId]: true },
+            workspacesError: null,
+          }));
+        }
 
         try {
+          // Scan filesystem e popula cache em memória
           const structure = await scanWorkspace(workspace);
           set((state) => ({
             workspaceStructures: { ...state.workspaceStructures, [workspaceId]: structure },
@@ -233,18 +240,18 @@ export const useWorkspaceStore = create<WorkspaceState>()(
         } catch (error) {
           const errorMessage = error instanceof Error ? error.message : "Erro desconhecido ao escanear workspace";
           console.error(`Erro ao escanear workspace ${workspaceId}:`, error);
-          set((state) => ({
-            workspaceStructures: { ...state.workspaceStructures, [workspaceId]: [] },
-            isLoadingStructure: { ...state.isLoadingStructure, [workspaceId]: false },
-            workspacesError: errorMessage,
-          }));
+          if (!hasCachedData) {
+            set((state) => ({
+              workspaceStructures: { ...state.workspaceStructures, [workspaceId]: [] },
+              isLoadingStructure: { ...state.isLoadingStructure, [workspaceId]: false },
+              workspacesError: errorMessage,
+            }));
+          } else {
+            set((state) => ({
+              isLoadingStructure: { ...state.isLoadingStructure, [workspaceId]: false },
+            }));
+          }
         }
-      },
-
-      reconcileAllWorkspaces: async () => {
-        // NOTA: Funcao deprecada - agora usamos Rust watcher + eventos
-        // O watcher detecta mudancas automaticamente e emite eventos
-        console.log("[workspaceStore] reconcileAllWorkspaces deprecado - usando watcher");
       },
 
       // ==================== AÇÕES DE UI ====================
@@ -278,6 +285,7 @@ export const useWorkspaceStore = create<WorkspaceState>()(
       },
 
       selectFile: (workspaceId: string, relativePath: string) => {
+        console.log("[workspaceStore] selectFile:", workspaceId, relativePath);
         set({
           activeWorkspaceId: workspaceId,
           activeFilePath: relativePath,
@@ -301,7 +309,7 @@ export const useWorkspaceStore = create<WorkspaceState>()(
             folderName,
             view,
           },
-          activeFilePath: null, // Clear file selection when opening project view
+          activeFilePath: null,
         });
       },
 
@@ -321,7 +329,6 @@ export const useWorkspaceStore = create<WorkspaceState>()(
             folderName,
           },
           projectView: null,
-          // NÃO limpar activeFilePath - permite navegar enquanto arquivo está aberto
         });
       },
 
@@ -329,10 +336,8 @@ export const useWorkspaceStore = create<WorkspaceState>()(
         const { explorerView } = get();
         if (!explorerView) return;
 
-        // Calcula o caminho do pai
         const lastSlash = explorerView.folderRelativePath.lastIndexOf('/');
         if (lastSlash === -1) {
-          // Já está na raiz
           get().navigateToRoot();
           return;
         }
@@ -380,35 +385,39 @@ export const useWorkspaceStore = create<WorkspaceState>()(
 
       cancelRenaming: () => {
         const { renamingItem } = get();
-        
+
         if (renamingItem?.isNew) {
-          // Se era um item novo, deleta ele
           const workspace = get().workspaces.find(w => renamingItem.path.startsWith(w.path));
           if (workspace) {
             get().deleteItem(workspace.id, renamingItem.path);
           }
         }
-        
+
         set({ renamingItem: null });
       },
 
       confirmRename: async (newName: string) => {
         const { renamingItem } = get();
+        console.log("[workspaceStore] confirmRename:", newName, renamingItem);
         if (!renamingItem) return;
 
         const workspace = get().workspaces.find(w => renamingItem.path.startsWith(w.path));
         if (!workspace) {
+          console.error("[workspaceStore] Workspace not found for path:", renamingItem.path);
           set({ renamingItem: null });
           return;
         }
 
         try {
-          const finalName = renamingItem.type === 'file' 
+          const finalName = renamingItem.type === 'file'
             ? newName.replace(/\.json$/, '')
             : newName;
 
           if (finalName.trim() && finalName !== renamingItem.suggestedName) {
+            console.log("[workspaceStore] Executing renameItem...");
             await get().renameItem(workspace.id, renamingItem.path, finalName.trim());
+          } else {
+            console.log("[workspaceStore] Rename skipped (empty or same name)");
           }
         } catch (error) {
           console.error('Erro ao renomear:', error);
@@ -428,7 +437,8 @@ export const useWorkspaceStore = create<WorkspaceState>()(
 
         try {
           await createFolder(workspace, parentPath, folderName);
-          // NOTA: Scan manual desabilitado - Rust watcher detecta e emite evento
+          // Rescan para atualizar sidebar
+          await get().scanWorkspace(workspaceId);
         } catch (error) {
           console.error("Erro ao criar pasta:", error);
           throw error;
@@ -442,7 +452,8 @@ export const useWorkspaceStore = create<WorkspaceState>()(
         try {
           set({ workspacesError: null });
           const relativePath = await createNote(workspace, parentPath, title);
-          // NOTA: Scan manual desabilitado - Rust watcher detecta e emite evento
+          // Rescan para atualizar sidebar
+          await get().scanWorkspace(workspaceId);
           return relativePath;
         } catch (error) {
           const errorMessage = error instanceof Error ? error.message : "Erro ao criar nota";
@@ -452,41 +463,40 @@ export const useWorkspaceStore = create<WorkspaceState>()(
         }
       },
 
-      // ==================== AÇÕES DE CRIAÇÃO COM RENAME (NOVO) ====================
+      // ==================== AÇÕES DE CRIAÇÃO COM RENAME ====================
 
       createFolderWithRename: async (workspaceId: string, parentPath: string | null): Promise<string> => {
         const workspace = get().workspaces.find((w) => w.id === workspaceId);
         if (!workspace) throw new Error("Workspace não encontrado");
 
         try {
-          // Gera nome único
           const baseName = "Nova pasta";
           let counter = 0;
           let folderName = baseName;
-          
+
           const { exists } = await import('@tauri-apps/plugin-fs');
           const { join } = await import('@tauri-apps/api/path');
-          
+
           const targetDir = parentPath || workspace.path;
-          
+          console.log('[createFolderWithRename] parentPath:', parentPath, 'targetDir:', targetDir);
+
           while (await exists(await join(targetDir, folderName))) {
             counter++;
             folderName = `${baseName} (${counter})`;
           }
-          
-          // Cria a pasta
+
           const newFolderPath = await createFolder(workspace, parentPath, folderName);
-          
-          // NOTA: Scan manual desabilitado - Rust watcher detecta e emite evento
-          
-          // Expande a pasta pai
+          console.log('[createFolderWithRename] newFolderPath:', newFolderPath);
+
+          // Rescan para atualizar sidebar
+          await get().scanWorkspace(workspaceId);
+
           if (parentPath) {
             get().expandFolder(parentPath);
           }
-          
-          // Inicia modo renome
+
           get().startRenaming(newFolderPath, 'folder', true, folderName);
-          
+
           return newFolderPath;
         } catch (error) {
           console.error("Erro ao criar pasta:", error);
@@ -499,34 +509,36 @@ export const useWorkspaceStore = create<WorkspaceState>()(
         if (!workspace) throw new Error("Workspace não encontrado");
 
         try {
-          // Gera nome único
           const baseName = "Nova Nota";
           let counter = 0;
           let fileName = baseName;
-          
+
           const { exists } = await import('@tauri-apps/plugin-fs');
           const { join } = await import('@tauri-apps/api/path');
-          
+
           const targetDir = parentPath || workspace.path;
-          
+          console.log('[createNoteWithRenameAndOpen] parentPath:', parentPath, 'targetDir:', targetDir);
+
           while (await exists(await join(targetDir, `${fileName}.json`))) {
             counter++;
             fileName = `${baseName} (${counter})`;
           }
-          
-          // Cria a nota
+
           const relativePath = await createNote(workspace, parentPath, fileName);
+          console.log('[createNoteWithRenameAndOpen] relativePath:', relativePath);
           const { join: joinPath } = await import('@tauri-apps/api/path');
           const fullPath = await joinPath(workspace.path, relativePath);
-          
-          // NOTA: Scan manual desabilitado - Rust watcher detecta e emite evento
-          
+          console.log('[createNoteWithRenameAndOpen] fullPath:', fullPath);
+
+          // Rescan para atualizar sidebar
+          await get().scanWorkspace(workspaceId);
+
           // Abre a nota no editor
           get().selectFile(workspaceId, relativePath);
-          
+
           // Inicia modo renome
           get().startRenaming(fullPath, 'file', true, fileName);
-          
+
         } catch (error) {
           console.error("Erro ao criar nota:", error);
           throw error;
@@ -539,7 +551,8 @@ export const useWorkspaceStore = create<WorkspaceState>()(
 
         try {
           await renameItem(workspace, itemPath, newName);
-          // NOTA: Scan manual desabilitado - Rust watcher detecta e emite evento
+          // Rescan para atualizar sidebar
+          await get().scanWorkspace(workspaceId);
         } catch (error) {
           console.error("Erro ao renomear item:", error);
           throw error;
@@ -549,8 +562,7 @@ export const useWorkspaceStore = create<WorkspaceState>()(
       deleteItem: async (workspaceId: string, itemPath: string) => {
         try {
           await deleteItem(itemPath);
-          // NOTA: Scan manual desabilitado - Rust watcher detecta e emite evento
-          
+
           // Se o arquivo deletado estava selecionado, limpa seleção
           const { activeWorkspaceId, activeFilePath } = get();
           if (activeWorkspaceId === workspaceId) {
@@ -558,11 +570,14 @@ export const useWorkspaceStore = create<WorkspaceState>()(
               get().workspaces.find((w) => w.id === workspaceId)?.path || "",
               ""
             ).replace(/^[/\\]/, "");
-            
+
             if (activeFilePath === relativePath) {
               get().clearSelection();
             }
           }
+
+          // Rescan para atualizar sidebar
+          await get().scanWorkspace(workspaceId);
         } catch (error) {
           console.error("Erro ao deletar item:", error);
           throw error;
@@ -570,14 +585,14 @@ export const useWorkspaceStore = create<WorkspaceState>()(
       },
     }),
     {
-      name: "notionmd-workspace-storage",
+      name: "notionmd-workspace-ui",
       partialize: (state) => ({
-        expandedFolders: Array.from(state.expandedFolders), // Converte Set para Array
+        // Persiste APENAS estado de UI, nunca dados de workspace
+        expandedFolders: Array.from(state.expandedFolders),
         activeFilePath: state.activeFilePath,
         activeWorkspaceId: state.activeWorkspaceId,
       }),
       onRehydrateStorage: () => (state) => {
-        // Converte Array de volta para Set ao carregar
         if (state && Array.isArray(state.expandedFolders)) {
           state.expandedFolders = new Set(state.expandedFolders);
         }
@@ -587,7 +602,7 @@ export const useWorkspaceStore = create<WorkspaceState>()(
 );
 
 // ============================================
-// SELECTORS (HELPERS)
+// SELECTORS
 // ============================================
 
 export const selectActiveWorkspace = (state: WorkspaceState) => {
@@ -600,7 +615,6 @@ export const selectActiveFileNode = (state: WorkspaceState): FileSystemNode | nu
   const structure = state.workspaceStructures[state.activeWorkspaceId];
   if (!structure) return null;
 
-  // Busca recursivamente
   const findNode = (nodes: FileSystemNode[]): FileSystemNode | null => {
     for (const node of nodes) {
       if (node.relativePath === state.activeFilePath) {
