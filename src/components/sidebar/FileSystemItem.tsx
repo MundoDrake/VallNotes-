@@ -61,6 +61,33 @@ export const FileSystemItem = memo(function FileSystemItem({ node, level, folder
   // Indentação reduzida para sidebar compacta
   const paddingLeft = level * 8 + 4;
 
+  // Children memoizados - recriados apenas quando paths mudam (não por referência do array)
+  const memoizedChildren = useMemo(() => {
+    if (node.type !== "folder" || !isExpanded || !node.children || node.children.length === 0) {
+      return null;
+    }
+
+    return (
+      <div>
+        {node.children.map((child) => (
+          <FileSystemItem
+            key={child.path}
+            node={child}
+            level={level + 1}
+            folderConfigs={folderConfigs}
+          />
+        ))}
+      </div>
+    );
+  }, [
+    node.type,
+    isExpanded,
+    // Usa string de paths como dependência em vez da referência do array
+    node.children?.map(c => `${c.path}:${c.name}:${c.noteMeta?.updatedAt || ''}`).join('|'),
+    level,
+    folderConfigs
+  ]);
+
   // Handler: Toggle pasta (apenas expandir/colapsar)
   const handleToggle = (e: React.MouseEvent) => {
     e.stopPropagation();
@@ -339,19 +366,32 @@ export const FileSystemItem = memo(function FileSystemItem({ node, level, folder
         </div>
       </div>
 
-      {/* Renderização recursiva */}
-      {node.type === "folder" && isExpanded && node.children && node.children.length > 0 && (
-        <div>
-          {node.children.map((child) => (
-            <FileSystemItem
-              key={child.path}
-              node={child}
-              level={level + 1}
-              folderConfigs={folderConfigs}
-            />
-          ))}
-        </div>
-      )}
+      {/* Renderização recursiva - memoizada por paths dos filhos */}
+      {memoizedChildren}
     </div>
   );
-});
+}, areEqual);
+
+// Comparador customizado para React.memo - evita re-render desnecessária
+function areEqual(prevProps: FileSystemItemProps, nextProps: FileSystemItemProps): boolean {
+  // Compara propriedades básicas
+  if (prevProps.level !== nextProps.level) return false;
+  if (prevProps.node.id !== nextProps.node.id) return false;
+  if (prevProps.node.name !== nextProps.node.name) return false;
+  if (prevProps.node.type !== nextProps.node.type) return false;
+  
+  // Compara children por quantidade e paths (não por referência do array)
+  const prevChildren = prevProps.node.children || [];
+  const nextChildren = nextProps.node.children || [];
+  if (prevChildren.length !== nextChildren.length) return false;
+  
+  // Verifica se algum path ou nome mudou
+  for (let i = 0; i < prevChildren.length; i++) {
+    if (prevChildren[i].path !== nextChildren[i].path) return false;
+    if (prevChildren[i].name !== nextChildren[i].name) return false;
+    // Para arquivos, compara também o updatedAt do noteMeta
+    if (prevChildren[i].noteMeta?.updatedAt !== nextChildren[i].noteMeta?.updatedAt) return false;
+  }
+  
+  return true;
+}
