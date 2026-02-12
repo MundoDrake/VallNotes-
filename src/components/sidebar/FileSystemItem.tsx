@@ -1,6 +1,7 @@
-import { useState, useMemo, memo, useCallback } from "react";
+import { useState, useMemo, memo, useCallback, useRef } from "react";
 import { ChevronRight, ChevronDown, Folder, FileText, MoreVertical, FolderPlus, FilePlus, Edit3, Trash2, Box, LayoutGrid, Settings } from "lucide-react";
 import { useWorkspaceStore } from "../../stores/workspaceStore";
+import { useClickOutside } from "../../hooks";
 import { createDefaultFolderConfig } from "../../services/folderConfig";
 import type { FileSystemNode } from "../../types";
 
@@ -38,6 +39,12 @@ export const FileSystemItem = memo(function FileSystemItem({ node, level, folder
   // Local state
   const [showMenu, setShowMenu] = useState(false);
   const [renameValue, setRenameValue] = useState("");
+  
+  // Refs
+  const menuRef = useRef<HTMLDivElement>(null);
+  
+  // Hook para fechar menu ao clicar fora (sem overlay bloqueante)
+  useClickOutside(menuRef, () => setShowMenu(false), showMenu);
 
   // Read folder config status from the cached flag (set by treeCrawler during scan)
   // No file I/O needed — this is instant
@@ -243,20 +250,13 @@ export const FileSystemItem = memo(function FileSystemItem({ node, level, folder
 
           {/* Dropdown menu - Compacto */}
           {showMenu && (
-            <>
-              <div
-                className="fixed inset-0 z-10"
-                onClick={(e) => {
-                  e.stopPropagation();
-                  setShowMenu(false);
-                }}
-              />
-              <div
-                className="absolute right-0 top-full mt-0.5 w-36 bg-white dark:bg-gray-800 
-                          rounded shadow border border-gray-100 dark:border-gray-700 
-                          py-0.5 z-20 text-xs"
-                onClick={(e) => e.stopPropagation()}
-              >
+            <div
+              ref={menuRef}
+              className="absolute right-0 top-full mt-0.5 w-36 bg-white dark:bg-gray-800 
+                        rounded shadow border border-gray-100 dark:border-gray-700 
+                        py-0.5 z-20 text-xs"
+              onClick={(e) => e.stopPropagation()}
+            >
                 {node.type === "folder" && (
                   <>
                     <button
@@ -334,8 +334,7 @@ export const FileSystemItem = memo(function FileSystemItem({ node, level, folder
                   <Trash2 className="w-3 h-3 flex-shrink-0" />
                   Deletar
                 </button>
-              </div>
-            </>
+            </div>
           )}
         </div>
       </div>

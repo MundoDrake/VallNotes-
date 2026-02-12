@@ -1,6 +1,7 @@
-import { useState, useCallback } from "react";
+import { useState, useCallback, useRef } from "react";
 import { ChevronDown, ChevronRight, Folder, MoreVertical, FolderPlus, FileText, Trash2, Edit3 } from "lucide-react";
 import { useWorkspaceStore } from "../../stores/workspaceStore";
+import { useClickOutside } from "../../hooks";
 import type { Workspace } from "../../types";
 import { FileSystemItem } from "./FileSystemItem";
 
@@ -31,6 +32,12 @@ export function WorkspaceBlock({ workspace, isLoading }: WorkspaceBlockProps) {
   const [isCreatingNote, setIsCreatingNote] = useState(false);
   const [isRenaming, setIsRenaming] = useState(false);
   const [newName, setNewName] = useState(workspace.name);
+
+  // Refs
+  const menuRef = useRef<HTMLDivElement>(null);
+
+  // Hook para fechar menu ao clicar fora
+  useClickOutside(menuRef, () => setShowMenu(false), showMenu);
 
   // Handler: Toggle expand/collapse
   const handleToggle = () => {
@@ -158,7 +165,10 @@ export function WorkspaceBlock({ workspace, isLoading }: WorkspaceBlockProps) {
         {/* Menu de ações */}
         <div className="relative">
           <button
-            onClick={() => setShowMenu(!showMenu)}
+            onClick={(e) => {
+              e.stopPropagation();
+              setShowMenu(!showMenu);
+            }}
             className="p-0.5 text-gray-300 hover:text-gray-500 dark:hover:text-gray-400
                        opacity-0 group-hover:opacity-100 transition-opacity rounded"
             aria-label="Opções do workspace"
@@ -169,14 +179,11 @@ export function WorkspaceBlock({ workspace, isLoading }: WorkspaceBlockProps) {
 
           {/* Dropdown menu */}
           {showMenu && (
-            <>
-              <div
-                className="fixed inset-0 z-10"
-                onClick={() => setShowMenu(false)}
-              />
-              <div className="absolute right-0 top-full mt-0.5 w-40 bg-white dark:bg-gray-800 
-                            rounded shadow-lg border border-gray-100 dark:border-gray-700 
-                            py-0.5 z-20 text-xs">
+            <div 
+              ref={menuRef}
+              className="absolute right-0 top-full mt-0.5 w-40 bg-white dark:bg-gray-800 
+                        rounded shadow-lg border border-gray-100 dark:border-gray-700 
+                        py-0.5 z-20 text-xs">
                 <button
                   onClick={handleCreateNote}
                   disabled={isCreatingNote}
@@ -217,8 +224,7 @@ export function WorkspaceBlock({ workspace, isLoading }: WorkspaceBlockProps) {
                   <Trash2 className="w-3.5 h-3.5" />
                   Remover
                 </button>
-              </div>
-            </>
+            </div>
           )}
         </div>
       </div>

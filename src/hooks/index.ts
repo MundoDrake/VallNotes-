@@ -41,6 +41,7 @@ export { useCommandPalette } from './useCommandPalette';
 
 // Utilitários
 export { useDebounce } from './useDebounce';
+export { useClickOutside, useClickOutsideWithHandler } from './useClickOutside';
 
 // Legacy hooks (serão removidos gradualmente)
 export { useWorkspaces } from './useWorkspaces';
