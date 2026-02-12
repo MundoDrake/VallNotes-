@@ -42,6 +42,7 @@ export const FileSystemItem = memo(function FileSystemItem({ node, level, folder
   
   // Refs
   const menuRef = useRef<HTMLDivElement>(null);
+  const isEnterPressed = useRef(false); // Flag para evitar duplo submit no rename
   
   // Hook para fechar menu ao clicar fora (sem overlay bloqueante)
   useClickOutside(menuRef, () => setShowMenu(false), showMenu);
@@ -136,7 +137,12 @@ export const FileSystemItem = memo(function FileSystemItem({ node, level, folder
   };
 
   // Handler: Renomear (usando estado global)
-  const handleRenameSubmit = () => {
+  const handleRenameSubmit = (fromBlur: boolean = false) => {
+    // Se veio do onBlur e Enter foi pressionado, ignora (Enter já cuidou do submit)
+    if (fromBlur && isEnterPressed.current) {
+      isEnterPressed.current = false; // Reseta flag
+      return;
+    }
     console.log("[FileSystemItem] Submitting rename:", renameValue);
     confirmRename(renameValue);
   };
@@ -145,7 +151,8 @@ export const FileSystemItem = memo(function FileSystemItem({ node, level, folder
     if (e.key === 'Enter') {
       e.preventDefault(); // Prevent default behavior
       e.stopPropagation();
-      handleRenameSubmit();
+      isEnterPressed.current = true; // Marca que Enter foi pressionado
+      handleRenameSubmit(false);
     } else if (e.key === 'Escape') {
       e.preventDefault();
       e.stopPropagation();
@@ -240,7 +247,7 @@ export const FileSystemItem = memo(function FileSystemItem({ node, level, folder
             type="text"
             value={renameValue}
             onChange={(e) => setRenameValue(e.target.value)}
-            onBlur={handleRenameSubmit}
+            onBlur={() => handleRenameSubmit(true)}
             onKeyDown={handleRenameKeyDown}
             onClick={(e) => e.stopPropagation()}
             autoFocus

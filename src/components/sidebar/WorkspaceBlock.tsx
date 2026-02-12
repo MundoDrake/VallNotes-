@@ -35,6 +35,7 @@ export function WorkspaceBlock({ workspace, isLoading }: WorkspaceBlockProps) {
 
   // Refs
   const menuRef = useRef<HTMLDivElement>(null);
+  const isEnterPressed = useRef(false); // Flag para evitar duplo submit no rename
 
   // Hook para fechar menu ao clicar fora
   useClickOutside(menuRef, () => setShowMenu(false), showMenu);
@@ -81,7 +82,13 @@ export function WorkspaceBlock({ workspace, isLoading }: WorkspaceBlockProps) {
   };
 
   // Handler: Renomear workspace
-  const handleRename = async () => {
+  const handleRename = async (fromBlur: boolean = false) => {
+    // Se veio do onBlur e Enter foi pressionado, ignora (Enter já cuidou do submit)
+    if (fromBlur && isEnterPressed.current) {
+      isEnterPressed.current = false; // Reseta flag
+      return;
+    }
+    
     if (newName.trim() && newName !== workspace.name) {
       try {
         await renameWorkspace(workspace.id, newName.trim());
@@ -134,9 +141,12 @@ export function WorkspaceBlock({ workspace, isLoading }: WorkspaceBlockProps) {
             type="text"
             value={newName}
             onChange={(e) => setNewName(e.target.value)}
-            onBlur={handleRename}
+            onBlur={() => handleRename(true)}
             onKeyDown={(e) => {
-              if (e.key === "Enter") handleRename();
+              if (e.key === "Enter") {
+                isEnterPressed.current = true;
+                handleRename(false);
+              }
               if (e.key === "Escape") {
                 setNewName(workspace.name);
                 setIsRenaming(false);
