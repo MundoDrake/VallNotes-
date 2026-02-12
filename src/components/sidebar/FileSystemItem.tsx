@@ -21,13 +21,11 @@ const useIsRenaming = (path: string) => useWorkspaceStore(useCallback(state => s
 export const FileSystemItem = memo(function FileSystemItem({ node, level, folderConfigs }: FileSystemItemProps) {
   // Store actions - estabilizados com useCallback
   const toggleFolder = useWorkspaceStore(useCallback(state => state.toggleFolder, []));
-  const expandFolder = useWorkspaceStore(useCallback(state => state.expandFolder, []));
   const selectFile = useWorkspaceStore(useCallback(state => state.selectFile, []));
   const createFolderWithRename = useWorkspaceStore(useCallback(state => state.createFolderWithRename, []));
   const createNoteWithRenameAndOpen = useWorkspaceStore(useCallback(state => state.createNoteWithRenameAndOpen, []));
   const deleteItem = useWorkspaceStore(useCallback(state => state.deleteItem, []));
-  const openProjectView = useWorkspaceStore(useCallback(state => state.openProjectView, []));
-  const navigateToFolder = useWorkspaceStore(useCallback(state => state.navigateToFolder, []));
+  const openFolder = useWorkspaceStore(useCallback(state => state.openFolder, []));
   const startRenaming = useWorkspaceStore(useCallback(state => state.startRenaming, []));
   const cancelRenaming = useWorkspaceStore(useCallback(state => state.cancelRenaming, []));
   const confirmRename = useWorkspaceStore(useCallback(state => state.confirmRename, []));
@@ -77,17 +75,8 @@ export const FileSystemItem = memo(function FileSystemItem({ node, level, folder
     if (node.type === "file") {
       selectFile(node.workspaceId, node.relativePath);
     } else {
-      // Verifica se é uma pasta com Database (tem folder-config.json)
-      if (hasFolderConfig) {
-        openProjectView(node.path, node.relativePath, node.name);
-      } else {
-        // Pasta normal - navega para modo Explorer
-        navigateToFolder(node.path, node.relativePath, node.name);
-      }
-      // Expande na sidebar para mostrar onde estamos
-      if (!isExpanded) {
-        expandFolder(node.path);
-      }
+      // Pasta - abre em uma única ação (combina navegação + expansão)
+      openFolder(node.path, node.relativePath, node.name, hasFolderConfig);
     }
   };
 
@@ -308,7 +297,8 @@ export const FileSystemItem = memo(function FileSystemItem({ node, level, folder
                       <button
                         onClick={(e) => {
                           e.stopPropagation();
-                          openProjectView(node.path, node.relativePath, node.name);
+                          // Força abrir como tabela (mesmo sem folder-config.json)
+                          openFolder(node.path, node.relativePath, node.name, true);
                           setShowMenu(false);
                         }}
                         className="w-full flex items-center gap-2 px-2 py-1 text-blue-600 

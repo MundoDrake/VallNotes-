@@ -45,6 +45,9 @@ interface WorkspaceState {
   workspaceStructures: Record<string, FileSystemNode[]>;
   isLoadingStructure: Record<string, boolean>;
 
+  // Cache de configs de pasta (evita re-leitura do arquivo)
+  folderConfigsCache: Record<string, unknown>; // FolderConfig ou null
+
   // Estado da UI (persistido em localStorage)
   expandedFolders: Set<string>;
   activeFilePath: string | null;
@@ -82,9 +85,13 @@ interface WorkspaceState {
 
   // Ações de navegação Explorer
   navigateToFolder: (folderPath: string, folderRelativePath: string, folderName: string) => void;
+  openFolder: (folderPath: string, folderRelativePath: string, folderName: string, hasFolderConfig: boolean) => void;
   navigateUp: () => void;
   navigateToRoot: () => void;
   closeExplorerView: () => void;
+
+  // Ações de cache
+  setFolderConfig: (path: string, config: unknown) => void;
 
   // Ações de renome
   startRenaming: (path: string, type: 'folder' | 'file', isNew: boolean, suggestedName: string) => void;
@@ -119,6 +126,7 @@ export const useWorkspaceStore = create<WorkspaceState>()(
 
       workspaceStructures: {},
       isLoadingStructure: {},
+      folderConfigsCache: {},
 
       expandedFolders: new Set(),
       activeFilePath: null,
@@ -330,6 +338,45 @@ export const useWorkspaceStore = create<WorkspaceState>()(
           },
           projectView: null,
         });
+      },
+
+      // Nova ação: abre pasta em uma única atualização (combina navegação + expansão)
+      openFolder: (folderPath: string, folderRelativePath: string, folderName: string, hasFolderConfig: boolean) => {
+        set((state) => {
+          const newExpanded = new Set(state.expandedFolders);
+          newExpanded.add(folderPath);
+
+          if (hasFolderConfig) {
+            return {
+              projectView: {
+                folderPath,
+                folderRelativePath,
+                folderName,
+                view: 'table' as const,
+              },
+              explorerView: null,
+              activeFilePath: null,
+              expandedFolders: newExpanded,
+            };
+          } else {
+            return {
+              explorerView: {
+                folderPath,
+                folderRelativePath,
+                folderName,
+              },
+              projectView: null,
+              expandedFolders: newExpanded,
+            };
+          }
+        });
+      },
+
+      // Ação para cache de folder configs
+      setFolderConfig: (path: string, config: unknown) => {
+        set((state) => ({
+          folderConfigsCache: { ...state.folderConfigsCache, [path]: config },
+        }));
       },
 
       navigateUp: () => {
