@@ -24,22 +24,37 @@ export function FolderExplorer({
   const selectFile = useWorkspaceStore((state) => state.selectFile);
   const openProjectView = useWorkspaceStore((state) => state.openProjectView);
   const workspaceStructures = useWorkspaceStore((state) => state.workspaceStructures);
+  const folderConfigsCache = useWorkspaceStore((state) => state.folderConfigsCache);
+  const setFolderConfig = useWorkspaceStore((state) => state.setFolderConfig);
   
   const [hasDatabaseConfig, setHasDatabaseConfig] = useState<boolean | null>(null);
 
-  // Verifica se a pasta tem configuração de Database
+  // Verifica se a pasta tem configuração de Database (com cache)
   useEffect(() => {
     let isMounted = true;
     
     const checkConfig = async () => {
+      // Primeiro verifica no cache
+      const cachedConfig = folderConfigsCache[folderPath];
+      if (cachedConfig !== undefined) {
+        if (isMounted) {
+          setHasDatabaseConfig(!!cachedConfig);
+        }
+        return;
+      }
+      
+      // Se não está no cache, lê do disco e salva no cache
       try {
         const config = await readFolderConfig(folderPath);
         if (isMounted) {
           setHasDatabaseConfig(!!config);
+          // Salva no cache para próximas navegações
+          setFolderConfig(folderPath, config);
         }
       } catch {
         if (isMounted) {
           setHasDatabaseConfig(false);
+          setFolderConfig(folderPath, null);
         }
       }
     };
@@ -49,7 +64,7 @@ export function FolderExplorer({
     return () => {
       isMounted = false;
     };
-  }, [folderPath]);
+  }, [folderPath, folderConfigsCache, setFolderConfig]);
 
   // Busca os arquivos da pasta atual
   const files = (() => {

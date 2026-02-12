@@ -99,10 +99,10 @@ export function useProjectFiles(workspaceId: string, parentPath: string) {
       }
     },
     enabled: !!workspace,
-    staleTime: 10000,
-    gcTime: 5 * 60 * 1000,
+    staleTime: 5 * 60 * 1000, // 5 minutos - reduz I/O de disco
+    gcTime: 10 * 60 * 1000, // 10 minutos
     retry: 2,
-    refetchOnWindowFocus: true,
+    refetchOnWindowFocus: false, // Evita recarregar ao trocar de aba
   });
 }
 

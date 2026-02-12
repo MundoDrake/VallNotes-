@@ -92,6 +92,7 @@ interface WorkspaceState {
 
   // Ações de cache
   setFolderConfig: (path: string, config: unknown) => void;
+  getFolderConfig: (path: string) => unknown | undefined;
 
   // Ações de renome
   startRenaming: (path: string, type: 'folder' | 'file', isNew: boolean, suggestedName: string) => void;
@@ -377,6 +378,11 @@ export const useWorkspaceStore = create<WorkspaceState>()(
         set((state) => ({
           folderConfigsCache: { ...state.folderConfigsCache, [path]: config },
         }));
+      },
+
+      // Getter para cache de folder configs (síncrono, sem I/O)
+      getFolderConfig: (path: string) => {
+        return get().folderConfigsCache[path];
       },
 
       navigateUp: () => {

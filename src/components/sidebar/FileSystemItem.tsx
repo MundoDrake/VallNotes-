@@ -1,8 +1,8 @@
-import { useState, useMemo, memo, useCallback, useRef } from "react";
+import { useState, useMemo, memo, useCallback, useRef, useEffect } from "react";
 import { ChevronRight, ChevronDown, Folder, FileText, MoreVertical, FolderPlus, FilePlus, Edit3, Trash2, Box, LayoutGrid, Settings } from "lucide-react";
 import { useWorkspaceStore } from "../../stores/workspaceStore";
 import { useClickOutside } from "../../hooks";
-import { createDefaultFolderConfig } from "../../services/folderConfig";
+import { createDefaultFolderConfig, readFolderConfig } from "../../services/folderConfig";
 import type { FileSystemNode } from "../../types";
 
 interface FileSystemItemProps {
@@ -58,6 +58,25 @@ export const FileSystemItem = memo(function FileSystemItem({ node, level, folder
     // Read from the cached flag embedded by treeCrawler
     return !!(node as any)._hasFolderConfig;
   }, [node.type, node.path, folderConfigs, (node as any)._hasFolderConfig]);
+
+  // Effect: Carrega e cacheia o folder config quando detectado
+  const setFolderConfig = useWorkspaceStore(useCallback(state => state.setFolderConfig, []));
+  const getFolderConfig = useWorkspaceStore(useCallback(state => state.getFolderConfig, []));
+  
+  useEffect(() => {
+    // Só carrega se é pasta, tem config, e ainda não está no cache
+    if (node.type === 'folder' && hasFolderConfig && !getFolderConfig(node.path)) {
+      // Carrega config em background e salva no cache
+      readFolderConfig(node.path).then(config => {
+        if (config) {
+          setFolderConfig(node.path, config);
+          console.log('[FileSystemItem] Folder config cached:', node.path);
+        }
+      }).catch(err => {
+        console.error('[FileSystemItem] Error caching folder config:', err);
+      });
+    }
+  }, [node.type, node.path, hasFolderConfig, getFolderConfig, setFolderConfig]);
 
   // Indentação reduzida para sidebar compacta
   const paddingLeft = level * 8 + 4;

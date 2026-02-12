@@ -2,6 +2,7 @@ import { useEffect, useState } from 'react';
 import { ArrowLeft, LayoutGrid, Settings, Table, KanbanSquare } from 'lucide-react';
 import type { Workspace, FolderConfig } from '../../types';
 import { readFolderConfig } from '../../services/folderConfig';
+import { useWorkspaceStore } from '../../stores/workspaceStore';
 import { ProjectTable } from './ProjectTable';
 import { ProjectKanban } from './ProjectKanban';
 
@@ -22,17 +23,33 @@ export function ProjectDashboard({
   onBack,
   onSelectNote
 }: ProjectDashboardProps) {
-  const [folderConfig, setFolderConfig] = useState<FolderConfig | null>(null);
+  const [folderConfig, setFolderConfigState] = useState<FolderConfig | null>(null);
   const [currentView, setCurrentView] = useState<'table' | 'kanban'>('table');
+  
+  // Cache do workspace store
+  const folderConfigsCache = useWorkspaceStore((state) => state.folderConfigsCache);
+  const setFolderConfig = useWorkspaceStore((state) => state.setFolderConfig);
 
   useEffect(() => {
     loadConfig();
-  }, [folderPath]);
+  }, [folderPath, folderConfigsCache]);
 
   async function loadConfig() {
     try {
+      // Primeiro verifica no cache
+      const cachedConfig = folderConfigsCache[folderPath];
+      if (cachedConfig !== undefined) {
+        setFolderConfigState(cachedConfig as FolderConfig | null);
+        if (cachedConfig && (cachedConfig as FolderConfig).viewSettings?.defaultView) {
+          setCurrentView((cachedConfig as FolderConfig).viewSettings!.defaultView as 'table' | 'kanban');
+        }
+        return;
+      }
+      
+      // Se não está no cache, lê do disco e salva no cache
       const config = await readFolderConfig(folderPath);
-      setFolderConfig(config);
+      setFolderConfigState(config);
+      setFolderConfig(folderPath, config); // Salva no cache
 
       // Set initial view from config
       if (config && config.viewSettings?.defaultView) {
