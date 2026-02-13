@@ -1,10 +1,29 @@
 import { useEffect, useState } from 'react';
 import { ArrowLeft, LayoutGrid, Settings, Table, KanbanSquare } from 'lucide-react';
-import type { Workspace, VallNotesConfig } from '../../types';
+import type { Workspace, VallNotesConfig, FolderConfig } from '../../types';
 import { readVallNotesConfig } from '../../services/vallnotes';
 import { useWorkspaceStore } from '../../stores/workspaceStore';
 import { ProjectTable } from './ProjectTable';
 import { ProjectKanban } from './ProjectKanban';
+
+// Helper para converter VallNotesConfig para FolderConfig (compatibilidade)
+function convertToFolderConfig(vallConfig: VallNotesConfig | null): FolderConfig | null {
+  if (!vallConfig) return null;
+  
+  return {
+    version: vallConfig.version,
+    properties: (vallConfig.properties || []).map(p => ({
+      id: p.id,
+      name: p.name,
+      type: p.type as any,
+      options: p.options,
+      defaultValue: typeof p.defaultValue === 'boolean' ? String(p.defaultValue) : p.defaultValue,
+    })),
+    viewSettings: {
+      defaultView: vallConfig.defaultView === 'table' ? 'table' : 'kanban',
+    },
+  };
+}
 
 interface ProjectDashboardProps {
   workspace: Workspace;
@@ -74,15 +93,12 @@ export function ProjectDashboard({
   const handleViewChange = async (view: 'table' | 'kanban') => {
     setCurrentView(view);
 
-    // Save preference to config
+    // Save preference to config (TODO: atualizar para VallNotesConfig)
     if (folderConfig) {
       try {
-        const { updateFolderConfig } = await import('../../services/folderConfig');
-        await updateFolderConfig(folderPath, {
-          viewSettings: {
-            ...folderConfig.viewSettings,
-            defaultView: view,
-          },
+        const { updateVallNotesConfig } = await import('../../services/vallnotes');
+        await updateVallNotesConfig(folderPath, {
+          defaultView: view === 'table' ? 'table' : 'board',
         });
       } catch (error) {
         console.error('Erro ao salvar preferência de visualização:', error);
@@ -171,7 +187,7 @@ export function ProjectDashboard({
             workspace={workspace}
             folderPath={folderPath}
             folderRelativePath={folderRelativePath}
-            folderConfig={folderConfig}
+            folderConfig={convertToFolderConfig(folderConfig)!}
             onSelectNote={onSelectNote}
           />
         ) : (
