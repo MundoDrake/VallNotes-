@@ -5,6 +5,7 @@ import { readVallNotesConfig } from '../../services/vallnotes';
 import { useWorkspaceStore } from '../../stores/workspaceStore';
 import { ProjectTable } from './ProjectTable';
 import { ProjectKanban } from './ProjectKanban';
+import { SpaceDashboard } from './SpaceDashboard';
 import { ViewTabs } from './ViewTabs';
 import { ViewModal } from './ViewModal';
 import { createView, updateView, deleteView, duplicateView } from '../../services/views';
@@ -126,6 +127,24 @@ export function ProjectDashboard({
   };
 
   const activeView = folderConfig?.views?.find(v => v.id === activeViewId);
+
+  // Se for um Space, renderiza o SpaceDashboard
+  if (folderConfig?.type === 'space') {
+    return (
+      <SpaceDashboard
+        workspace={workspace}
+        folderPath={folderPath}
+        folderRelativePath={folderRelativePath}
+        folderName={folderName}
+        onBack={onBack}
+        onSelectProject={(projectPath) => {
+          // Navega para o project selecionado
+          console.log('[ProjectDashboard] Selecionando project:', projectPath);
+          // TODO: Implementar navegação para project
+        }}
+      />
+    );
+  }
 
   return (
     <div className="h-full flex flex-col bg-white dark:bg-gray-900">
