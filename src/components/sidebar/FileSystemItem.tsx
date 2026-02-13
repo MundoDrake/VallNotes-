@@ -1,9 +1,10 @@
 import { useState, useMemo, memo, useCallback, useRef, useEffect } from "react";
-import { ChevronRight, ChevronDown, Folder, FileText, MoreVertical, FolderPlus, FilePlus, Edit3, Trash2, Box, LayoutGrid, Settings } from "lucide-react";
+import { ChevronRight, ChevronDown, Folder, FileText, MoreVertical, FolderPlus, FilePlus, Edit3, Trash2, Box, LayoutGrid, Settings, Layers } from "lucide-react";
 import { useWorkspaceStore } from "../../stores/workspaceStore";
 import { useClickOutside } from "../../hooks";
-import { createDefaultFolderConfig, readFolderConfig } from "../../services/folderConfig";
-import type { FileSystemNode } from "../../types";
+import { createDefaultFolderConfig } from "../../services/folderConfig";
+import { readVallNotesConfig } from "../../services/vallnotes";
+import type { FileSystemNode, VallNotesConfig } from "../../types";
 
 interface FileSystemItemProps {
   node: FileSystemNode;
@@ -59,7 +60,7 @@ export const FileSystemItem = memo(function FileSystemItem({ node, level, folder
     return !!(node as any)._hasFolderConfig;
   }, [node.type, node.path, folderConfigs, (node as any)._hasFolderConfig]);
 
-  // Effect: Carrega e cacheia o folder config quando detectado
+  // Effect: Carrega e cacheia o VallNotes config quando detectado
   const setFolderConfig = useWorkspaceStore(useCallback(state => state.setFolderConfig, []));
   const getFolderConfig = useWorkspaceStore(useCallback(state => state.getFolderConfig, []));
   
@@ -67,12 +68,12 @@ export const FileSystemItem = memo(function FileSystemItem({ node, level, folder
     // Só carrega se é pasta, tem config, e ainda não está no cache
     if (node.type === 'folder' && hasFolderConfig && !getFolderConfig(node.path)) {
       // Carrega config em background e salva no cache
-      readFolderConfig(node.path).then(config => {
+      readVallNotesConfig(node.path).then((config: VallNotesConfig | null) => {
         if (config) {
           setFolderConfig(node.path, config);
-          console.log('[FileSystemItem] Folder config cached:', node.path);
+          console.log('[FileSystemItem] VallNotes config cached:', node.path, config.type);
         }
-      }).catch(err => {
+      }).catch((err: Error) => {
         console.error('[FileSystemItem] Error caching folder config:', err);
       });
     }
@@ -130,7 +131,9 @@ export const FileSystemItem = memo(function FileSystemItem({ node, level, folder
       selectFile(node.workspaceId, node.relativePath);
     } else {
       // Pasta - abre em uma única ação (combina navegação + expansão)
-      openFolder(node.path, node.relativePath, node.name, hasFolderConfig);
+      const vallConfig = getFolderConfig(node.path);
+      const isProject = vallConfig?.type === 'project' || vallConfig?.type === 'space';
+      openFolder(node.path, node.relativePath, node.name, isProject);
     }
   };
 
@@ -249,16 +252,20 @@ export const FileSystemItem = memo(function FileSystemItem({ node, level, folder
           <span className="w-4"></span>
         )}
 
-        {/* Ícones Grandes como solicitado */}
-        {node.type === "folder" ? (
-          hasFolderConfig ? (
-            <Box className="w-5 h-5 text-purple-500 flex-shrink-0" />
-          ) : (
-            <Folder className="w-5 h-5 text-yellow-500 flex-shrink-0" />
-          )
-        ) : (
-          <FileText className="w-5 h-5 text-blue-400 flex-shrink-0" />
-        )}
+        {/* Ícones baseados no tipo VallNotes */}
+        {(() => {
+          const vallConfig = getFolderConfig(node.path);
+          if (node.type === "folder") {
+            if (vallConfig?.type === 'space') {
+              return <Layers className="w-5 h-5 text-indigo-500 flex-shrink-0" />;
+            } else if (vallConfig?.type === 'project') {
+              return <Box className="w-5 h-5 text-purple-500 flex-shrink-0" />;
+            } else {
+              return <Folder className="w-5 h-5 text-yellow-500 flex-shrink-0" />;
+            }
+          }
+          return <FileText className="w-5 h-5 text-blue-400 flex-shrink-0" />;
+        })()}
 
         {/* Nome */}
         {isRenaming ? (

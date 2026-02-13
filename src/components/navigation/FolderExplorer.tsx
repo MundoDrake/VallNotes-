@@ -3,7 +3,7 @@ import type { Workspace, FileSystemNode } from '../../types';
 import { useWorkspaceStore } from '../../stores/workspaceStore';
 import { Breadcrumb } from './Breadcrumb';
 import { buildBreadcrumbs } from '../../utils/breadcrumbs';
-import { readFolderConfig } from '../../services/folderConfig';
+import { readVallNotesConfig } from '../../services/vallnotes';
 import { useState, useEffect } from 'react';
 
 interface FolderExplorerProps {
@@ -45,9 +45,9 @@ export function FolderExplorer({
       
       // Se não está no cache, lê do disco e salva no cache
       try {
-        const config = await readFolderConfig(folderPath);
+        const config = await readVallNotesConfig(folderPath);
         if (isMounted) {
-          setHasDatabaseConfig(!!config);
+          setHasDatabaseConfig(!!config && (config.type === 'project' || config.type === 'space'));
           // Salva no cache para próximas navegações
           setFolderConfig(folderPath, config);
         }

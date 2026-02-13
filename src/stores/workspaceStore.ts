@@ -1,6 +1,6 @@
 import { create } from "zustand";
 import { persist } from "zustand/middleware";
-import type { Workspace, FileSystemNode } from "../types";
+import type { Workspace, FileSystemNode, VallNotesConfig } from "../types";
 import {
   initializeWorkspaces,
   createNewWorkspace,
@@ -46,7 +46,7 @@ interface WorkspaceState {
   isLoadingStructure: Record<string, boolean>;
 
   // Cache de configs de pasta (evita re-leitura do arquivo)
-  folderConfigsCache: Record<string, unknown>; // FolderConfig ou null
+  folderConfigsCache: Record<string, VallNotesConfig | null>; // VallNotesConfig ou null
 
   // Estado da UI (persistido em localStorage)
   expandedFolders: Set<string>;
@@ -91,8 +91,8 @@ interface WorkspaceState {
   closeExplorerView: () => void;
 
   // Ações de cache
-  setFolderConfig: (path: string, config: unknown) => void;
-  getFolderConfig: (path: string) => unknown | undefined;
+  setFolderConfig: (path: string, config: VallNotesConfig | null) => void;
+  getFolderConfig: (path: string) => VallNotesConfig | null | undefined;
 
   // Ações de renome
   startRenaming: (path: string, type: 'folder' | 'file', isNew: boolean, suggestedName: string) => void;
@@ -374,7 +374,7 @@ export const useWorkspaceStore = create<WorkspaceState>()(
       },
 
       // Ação para cache de folder configs
-      setFolderConfig: (path: string, config: unknown) => {
+      setFolderConfig: (path: string, config: VallNotesConfig | null) => {
         set((state) => ({
           folderConfigsCache: { ...state.folderConfigsCache, [path]: config },
         }));

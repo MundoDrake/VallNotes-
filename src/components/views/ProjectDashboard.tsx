@@ -1,7 +1,7 @@
 import { useEffect, useState } from 'react';
 import { ArrowLeft, LayoutGrid, Settings, Table, KanbanSquare } from 'lucide-react';
-import type { Workspace, FolderConfig } from '../../types';
-import { readFolderConfig } from '../../services/folderConfig';
+import type { Workspace, VallNotesConfig } from '../../types';
+import { readVallNotesConfig } from '../../services/vallnotes';
 import { useWorkspaceStore } from '../../stores/workspaceStore';
 import { ProjectTable } from './ProjectTable';
 import { ProjectKanban } from './ProjectKanban';
@@ -23,7 +23,7 @@ export function ProjectDashboard({
   onBack,
   onSelectNote
 }: ProjectDashboardProps) {
-  const [folderConfig, setFolderConfigState] = useState<FolderConfig | null>(null);
+  const [folderConfig, setFolderConfigState] = useState<VallNotesConfig | null>(null);
   const [currentView, setCurrentView] = useState<'table' | 'kanban'>('table');
   
   // Cache do workspace store
@@ -39,21 +39,32 @@ export function ProjectDashboard({
       // Primeiro verifica no cache
       const cachedConfig = folderConfigsCache[folderPath];
       if (cachedConfig !== undefined) {
-        setFolderConfigState(cachedConfig as FolderConfig | null);
-        if (cachedConfig && (cachedConfig as FolderConfig).viewSettings?.defaultView) {
-          setCurrentView((cachedConfig as FolderConfig).viewSettings!.defaultView as 'table' | 'kanban');
+        setFolderConfigState(cachedConfig);
+        if (cachedConfig && cachedConfig.defaultView) {
+          // Mapeia novo view type para legacy
+          const viewMap: Record<string, 'table' | 'kanban'> = {
+            'board': 'kanban',
+            'table': 'table',
+            'list': 'table',
+          };
+          setCurrentView(viewMap[cachedConfig.defaultView] || 'kanban');
         }
         return;
       }
       
       // Se não está no cache, lê do disco e salva no cache
-      const config = await readFolderConfig(folderPath);
+      const config = await readVallNotesConfig(folderPath);
       setFolderConfigState(config);
       setFolderConfig(folderPath, config); // Salva no cache
 
       // Set initial view from config
-      if (config && config.viewSettings?.defaultView) {
-        setCurrentView(config.viewSettings.defaultView);
+      if (config && config.defaultView) {
+        const viewMap: Record<string, 'table' | 'kanban'> = {
+          'board': 'kanban',
+          'table': 'table',
+          'list': 'table',
+        };
+        setCurrentView(viewMap[config.defaultView] || 'kanban');
       }
     } catch (error) {
       console.error('Erro ao carregar config:', error);
