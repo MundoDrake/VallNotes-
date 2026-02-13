@@ -1,5 +1,5 @@
 import { useEffect } from "react";
-import { Menu, PanelLeftClose } from "lucide-react";
+import { Menu, PanelLeftClose, LayoutTemplate, SplitSquareHorizontal } from "lucide-react";
 import { SidebarContainer } from "../sidebar/SidebarContainer";
 import { BlockEditor } from "../editor/BlockEditor";
 import { ProjectDashboard } from "../views/ProjectDashboard";
@@ -17,6 +17,8 @@ export function MainLayout() {
   const projectView = useWorkspaceStore((state) => state.projectView);
   const explorerView = useWorkspaceStore((state) => state.explorerView);
   const closeProjectView = useWorkspaceStore((state) => state.closeProjectView);
+  const layoutMode = useWorkspaceStore((state) => state.layoutMode);
+  const setLayoutMode = useWorkspaceStore((state) => state.setLayoutMode);
   const sidebarOpen = useUIStore((state) => state.sidebarOpen);
   const toggleSidebar = useUIStore((state) => state.toggleSidebar);
 
@@ -41,11 +43,17 @@ export function MainLayout() {
   const handleSelectNoteFromTable = (relativePath: string) => {
     if (activeWorkspaceId) {
       selectFile(activeWorkspaceId, encodeFilePath(relativePath));
-      closeProjectView(); // Volta para o editor
+      // Não fecha mais o projectView - mantém o contexto visível
     }
   };
 
-
+  // Determina o que renderizar
+  const hasContext = !!(explorerView || projectView) && !!activeWorkspace;
+  const hasEditor = !!(activeWorkspaceId && decodedPath);
+  
+  // Modo split: mostra contexto + editor lado a lado
+  // Modo full: mostra apenas um ou outro
+  const isSplitMode = layoutMode === 'split' && hasContext && hasEditor;
 
   return (
     <div className="h-screen flex bg-white dark:bg-gray-900 overflow-hidden">
@@ -60,51 +68,114 @@ export function MainLayout() {
 
       {/* Main Content */}
       <main className="flex-1 flex flex-col min-w-0 relative">
-        {/* Header com botão de toggle */}
-        <div className="h-10 flex items-center px-3 border-b border-gray-100 dark:border-gray-800">
-          <button
-            onClick={toggleSidebar}
-            className="p-1.5 text-gray-400 hover:text-gray-600 dark:hover:text-gray-400
-                       hover:bg-gray-100 dark:hover:bg-gray-800 rounded transition-colors"
-            title={sidebarOpen ? "Fechar sidebar (Ctrl+B)" : "Abrir sidebar (Ctrl+B)"}
-          >
-            {sidebarOpen ? (
-              <PanelLeftClose className="w-4 h-4" />
-            ) : (
-              <Menu className="w-4 h-4" />
+        {/* Header com botão de toggle e controle de layout */}
+        <div className="h-10 flex items-center justify-between px-3 border-b border-gray-100 dark:border-gray-800">
+          <div className="flex items-center">
+            <button
+              onClick={toggleSidebar}
+              className="p-1.5 text-gray-400 hover:text-gray-600 dark:hover:text-gray-400
+                         hover:bg-gray-100 dark:hover:bg-gray-800 rounded transition-colors"
+              title={sidebarOpen ? "Fechar sidebar (Ctrl+B)" : "Abrir sidebar (Ctrl+B)"}
+            >
+              {sidebarOpen ? (
+                <PanelLeftClose className="w-4 h-4" />
+              ) : (
+                <Menu className="w-4 h-4" />
+              )}
+            </button>
+            
+            {/* Breadcrumb ou informação do documento */}
+            {activeFilePath && (
+              <span className="ml-3 text-xs text-gray-400 truncate">
+                {decodedPath}
+              </span>
             )}
-          </button>
-          
-          {/* Breadcrumb ou informação do documento */}
-          {activeFilePath && !projectView && (
-            <span className="ml-3 text-xs text-gray-400 truncate">
-              {decodedPath}
-            </span>
+          </div>
+
+          {/* Controle de layout (aparece quando temos contexto + editor) */}
+          {hasContext && hasEditor && (
+            <div className="flex items-center gap-1 bg-gray-100 dark:bg-gray-800 rounded p-0.5">
+              <button
+                onClick={() => setLayoutMode('full')}
+                className={`p-1.5 rounded transition-colors ${
+                  layoutMode === 'full' 
+                    ? 'bg-white dark:bg-gray-700 text-gray-900 dark:text-white shadow-sm' 
+                    : 'text-gray-500 hover:text-gray-700'
+                }`}
+                title="Modo Full"
+              >
+                <LayoutTemplate className="w-3.5 h-3.5" />
+              </button>
+              <button
+                onClick={() => setLayoutMode('split')}
+                className={`p-1.5 rounded transition-colors ${
+                  layoutMode === 'split' 
+                    ? 'bg-white dark:bg-gray-700 text-gray-900 dark:text-white shadow-sm' 
+                    : 'text-gray-500 hover:text-gray-700'
+                }`}
+                title="Modo Split"
+              >
+                <SplitSquareHorizontal className="w-3.5 h-3.5" />
+              </button>
+            </div>
           )}
         </div>
 
         {/* Content */}
         <div className="flex-1 overflow-hidden">
-          {explorerView && activeWorkspace ? (
-            // 1. Explorer View (navegação em pastas)
-            <FolderExplorer
-              workspace={activeWorkspace}
-              folderPath={explorerView.folderPath}
-              folderRelativePath={explorerView.folderRelativePath}
-              folderName={explorerView.folderName}
-            />
-          ) : projectView && activeWorkspace ? (
-            // 2. Project Dashboard (modo Database)
-            <ProjectDashboard
-              workspace={activeWorkspace}
-              folderPath={projectView.folderPath}
-              folderRelativePath={projectView.folderRelativePath}
-              folderName={projectView.folderName}
-              onBack={closeProjectView}
-              onSelectNote={handleSelectNoteFromTable}
-            />
-          ) : activeWorkspaceId && decodedPath ? (
-            // 3. Editor de notas
+          {isSplitMode ? (
+            // SPLIT MODE: Contexto + Editor lado a lado
+            <div className="h-full flex">
+              {/* Context Panel (esquerda) */}
+              <div className="w-1/2 h-full border-r border-gray-200 dark:border-gray-700 overflow-auto">
+                {explorerView ? (
+                  <FolderExplorer
+                    workspace={activeWorkspace!}
+                    folderPath={explorerView.folderPath}
+                    folderRelativePath={explorerView.folderRelativePath}
+                    folderName={explorerView.folderName}
+                  />
+                ) : projectView ? (
+                  <ProjectDashboard
+                    workspace={activeWorkspace!}
+                    folderPath={projectView.folderPath}
+                    folderRelativePath={projectView.folderRelativePath}
+                    folderName={projectView.folderName}
+                    onBack={closeProjectView}
+                    onSelectNote={handleSelectNoteFromTable}
+                  />
+                ) : null}
+              </div>
+
+              {/* Editor Panel (direita) */}
+              <div className="w-1/2 h-full overflow-auto">
+                <BlockEditor
+                  workspaceId={activeWorkspaceId!}
+                  relativePath={decodedPath!}
+                />
+              </div>
+            </div>
+          ) : hasContext ? (
+            // FULL MODE: Apenas Contexto
+            explorerView && activeWorkspace ? (
+              <FolderExplorer
+                workspace={activeWorkspace}
+                folderPath={explorerView.folderPath}
+                folderRelativePath={explorerView.folderRelativePath}
+                folderName={explorerView.folderName}
+              />
+            ) : projectView && activeWorkspace ? (
+              <ProjectDashboard
+                workspace={activeWorkspace}
+                folderPath={projectView.folderPath}
+                folderRelativePath={projectView.folderRelativePath}
+                folderName={projectView.folderName}
+                onBack={closeProjectView}
+                onSelectNote={handleSelectNoteFromTable}
+              />
+            ) : null
+          ) : hasEditor ? (
+            // FULL MODE: Apenas Editor
             <BlockEditor
               workspaceId={activeWorkspaceId}
               relativePath={decodedPath}

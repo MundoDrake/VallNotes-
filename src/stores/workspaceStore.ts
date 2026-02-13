@@ -48,6 +48,9 @@ interface WorkspaceState {
   // Cache de configs de pasta (evita re-leitura do arquivo)
   folderConfigsCache: Record<string, VallNotesConfig | null>; // VallNotesConfig ou null
 
+  // Estado do layout (persistido em localStorage)
+  layoutMode: 'full' | 'split';
+
   // Estado da UI (persistido em localStorage)
   expandedFolders: Set<string>;
   activeFilePath: string | null;
@@ -94,6 +97,9 @@ interface WorkspaceState {
   setFolderConfig: (path: string, config: VallNotesConfig | null) => void;
   getFolderConfig: (path: string) => VallNotesConfig | null | undefined;
 
+  // Ações de layout
+  setLayoutMode: (mode: 'full' | 'split') => void;
+
   // Ações de renome
   startRenaming: (path: string, type: 'folder' | 'file', isNew: boolean, suggestedName: string) => void;
   cancelRenaming: () => void;
@@ -128,6 +134,8 @@ export const useWorkspaceStore = create<WorkspaceState>()(
       workspaceStructures: {},
       isLoadingStructure: {},
       folderConfigsCache: {},
+
+      layoutMode: 'full',
 
       expandedFolders: new Set(),
       activeFilePath: null,
@@ -383,6 +391,11 @@ export const useWorkspaceStore = create<WorkspaceState>()(
       // Getter para cache de folder configs (síncrono, sem I/O)
       getFolderConfig: (path: string) => {
         return get().folderConfigsCache[path];
+      },
+
+      // Ação para mudar modo de layout
+      setLayoutMode: (mode: 'full' | 'split') => {
+        set({ layoutMode: mode });
       },
 
       navigateUp: () => {
@@ -644,6 +657,7 @@ export const useWorkspaceStore = create<WorkspaceState>()(
         expandedFolders: Array.from(state.expandedFolders),
         activeFilePath: state.activeFilePath,
         activeWorkspaceId: state.activeWorkspaceId,
+        layoutMode: state.layoutMode,
       }),
       onRehydrateStorage: () => (state) => {
         if (state && Array.isArray(state.expandedFolders)) {
