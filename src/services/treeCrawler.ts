@@ -55,8 +55,11 @@ function buildTree(items: Item[], workspace: Workspace): FileSystemNode[] {
   // Validar se title existe e sanitizar
   const getFileName = (item: Item): string => {
     const title = item.title || 'Untitled';
-    if (item.type === 'file' && !title.endsWith('.json')) {
-      return `${title}.json`;
+    if (item.type === 'file') {
+      // Suporta tanto .md (novo) quanto .json (legado)
+      if (!title.endsWith('.md') && !title.endsWith('.json')) {
+        return `${title}.md`; // Default para novos arquivos: .md
+      }
     }
     return title;
   };

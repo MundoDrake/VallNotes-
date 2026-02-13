@@ -1,9 +1,10 @@
 import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query';
 import { queryKeys } from '../lib/queryClient';
-import { readDir, readTextFile, exists } from '@tauri-apps/plugin-fs';
+import { readDir, exists } from '@tauri-apps/plugin-fs';
 import { join } from '@tauri-apps/api/path';
 import { updateNoteProperty } from '../services/workspaceFs';
 import { useWorkspaceStore } from '../stores/workspaceStore';
+import { parseNoteContent } from '../services/frontmatter';
 import type { Workspace, FileCacheEntry } from '../types';
 
 // ============================================
@@ -12,13 +13,14 @@ import type { Workspace, FileCacheEntry } from '../types';
 
 /**
  * Busca arquivos por parent_path (para Data Views)
- * Lê diretamente do sistema de arquivos (sem banco intermediário)
+ * Lê diretamente do sistema de arquivos (suporta .md com frontmatter e .json legado)
  */
 async function getFilesByParentPath(
   workspace: Workspace,
   parentPath: string | null
 ): Promise<FileCacheEntry[]> {
   try {
+    const { readTextFile } = await import('@tauri-apps/plugin-fs');
     const targetPath = parentPath
       ? await join(workspace.path, parentPath)
       : workspace.path;
@@ -34,7 +36,15 @@ async function getFilesByParentPath(
     const files: FileCacheEntry[] = [];
 
     for (const entry of entries) {
-      if (entry.isDirectory || !entry.name.endsWith(".json")) {
+      if (entry.isDirectory) {
+        continue;
+      }
+
+      // Suporta tanto .md (novo) quanto .json (legado)
+      const isMd = entry.name.endsWith(".md");
+      const isJson = entry.name.endsWith(".json");
+      
+      if (!isMd && !isJson) {
         continue;
       }
 
@@ -42,27 +52,48 @@ async function getFilesByParentPath(
 
       try {
         const content = await readTextFile(filePath);
-        const data = JSON.parse(content);
+        
+        if (isMd) {
+          // Parse frontmatter de arquivo Markdown
+          const { frontmatter } = parseNoteContent(content);
+          
+          files.push({
+            id: filePath,
+            workspaceId: workspace.id,
+            parentPath: parentPath,
+            name: entry.name,
+            type: "file",
+            title: frontmatter.title || entry.name.replace(".md", ""),
+            updatedAt: frontmatter.updated || new Date().toISOString(),
+            cachedAt: new Date().toISOString(),
+            status: frontmatter.status || null,
+            priority: frontmatter.priority || null,
+            dueDate: frontmatter.due || null,
+            propertiesJson: JSON.stringify(frontmatter),
+          });
+        } else {
+          // Legado: arquivo .json
+          const data = JSON.parse(content);
+          const properties = data.properties || [];
+          const statusProp = properties.find((p: any) => p.propertyId === "status");
+          const priorityProp = properties.find((p: any) => p.propertyId === "priority");
+          const dueDateProp = properties.find((p: any) => p.propertyId === "due_date");
 
-        const properties = data.properties || [];
-        const statusProp = properties.find((p: any) => p.propertyId === "status");
-        const priorityProp = properties.find((p: any) => p.propertyId === "priority");
-        const dueDateProp = properties.find((p: any) => p.propertyId === "due_date");
-
-        files.push({
-          id: filePath,
-          workspaceId: workspace.id,
-          parentPath: parentPath,
-          name: entry.name,
-          type: "file",
-          title: data.title || entry.name.replace(".json", ""),
-          updatedAt: data.updatedAt || new Date().toISOString(),
-          cachedAt: new Date().toISOString(),
-          status: statusProp?.value || null,
-          priority: priorityProp?.value || null,
-          dueDate: dueDateProp?.value || null,
-          propertiesJson: JSON.stringify(properties),
-        });
+          files.push({
+            id: filePath,
+            workspaceId: workspace.id,
+            parentPath: parentPath,
+            name: entry.name,
+            type: "file",
+            title: data.title || entry.name.replace(".json", ""),
+            updatedAt: data.updatedAt || new Date().toISOString(),
+            cachedAt: new Date().toISOString(),
+            status: statusProp?.value || null,
+            priority: priorityProp?.value || null,
+            dueDate: dueDateProp?.value || null,
+            propertiesJson: JSON.stringify(properties),
+          });
+        }
       } catch (err) {
         console.warn("[useProjectFiles] Erro ao ler arquivo:", filePath, err);
       }

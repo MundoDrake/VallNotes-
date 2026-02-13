@@ -277,6 +277,7 @@ export async function getAbsolutePath(
 
 /**
  * Atualiza uma propriedade específica de uma nota
+ * Suporta tanto .md (frontmatter) quanto .json (legado)
  * @param workspace Workspace
  * @param relativePath Caminho relativo da nota
  * @param propertyId ID da propriedade
@@ -288,6 +289,32 @@ export async function updateNoteProperty(
   propertyId: string,
   value: string | string[] | null
 ): Promise<Note> {
+  const fullPath = await join(workspace.path, relativePath);
+  
+  // Se for arquivo .md, atualiza frontmatter
+  if (relativePath.endsWith('.md')) {
+    const { frontmatter, body } = await readNoteWithFrontmatter(fullPath);
+    
+    // Atualiza a propriedade no frontmatter
+    frontmatter[propertyId] = value;
+    frontmatter.updated = new Date().toISOString().split('T')[0];
+    
+    // Salva arquivo atualizado
+    await writeNoteWithFrontmatter(fullPath, frontmatter, body);
+    
+    // Retorna nota atualizada
+    return {
+      id: relativePath,
+      title: frontmatter.title || relativePath,
+      blocks: [],
+      properties: frontmatterToVallNotesProperties(frontmatter),
+      createdAt: frontmatter.created || new Date().toISOString(),
+      updatedAt: new Date().toISOString(),
+      version: '1.0',
+    };
+  }
+  
+  // Legado: arquivo .json
   const note = await readNoteByPath(workspace, relativePath);
   if (!note) {
     throw new Error(`Nota não encontrada: ${relativePath}`);
@@ -310,7 +337,7 @@ export async function updateNoteProperty(
     updatedAt: new Date().toISOString(),
   };
 
-  // Salva no disco (isso também atualiza o cache SQLite)
+  // Salva no disco
   await writeNoteByPath(workspace, relativePath, updatedNote);
 
   return updatedNote;
