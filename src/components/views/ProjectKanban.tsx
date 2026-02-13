@@ -14,7 +14,7 @@ import {
 } from '@dnd-kit/core';
 import { sortableKeyboardCoordinates } from '@dnd-kit/sortable';
 import { AlertCircle } from 'lucide-react';
-import type { Workspace, FolderConfig } from '../../types';
+import type { Workspace, FolderConfig, VallNotesView } from '../../types';
 import { useProjectFiles, useMoveNoteStatus } from '../../hooks/useProjectFiles';
 import { KanbanColumn } from './KanbanColumn';
 import { KanbanCard } from './KanbanCard';
@@ -25,6 +25,7 @@ interface ProjectKanbanProps {
   folderRelativePath: string;
   folderConfig: FolderConfig;
   onSelectNote: (relativePath: string) => void;
+  view?: VallNotesView;
 }
 
 interface NoteItem {
@@ -42,31 +43,35 @@ export function ProjectKanban({
   folderRelativePath,
   folderConfig,
   onSelectNote,
+  view,
 }: ProjectKanbanProps) {
   const { data: files = [], isLoading, error } = useProjectFiles(workspace.id, folderRelativePath);
   const moveNoteStatus = useMoveNoteStatus();
   
   const [activeId, setActiveId] = useState<string | null>(null);
 
-  // Extrai colunas (status) do config
+  // Determina qual propriedade usar para agrupar (groupBy da view ou 'status' padrão)
+  const groupByField = view?.groupBy || 'status';
+  
+  // Extrai colunas da propriedade de agrupamento
   const columns = useMemo(() => {
-    const statusProp = folderConfig.properties.find(p => p.id === 'status');
-    if (!statusProp?.options) return [];
+    const groupProp = folderConfig.properties.find(p => p.id === groupByField);
+    if (!groupProp?.options) return [];
     
     return [
-      { id: 'no_status', label: 'Sem Status', color: 'gray' },
-      ...statusProp.options.map(opt => ({
+      { id: `no_${groupByField}`, label: `Sem ${groupProp.name}`, color: 'gray' },
+      ...groupProp.options.map(opt => ({
         id: opt.value,
         label: opt.label,
         color: opt.color || 'gray',
       })),
     ];
-  }, [folderConfig]);
+  }, [folderConfig, groupByField]);
 
-  // Organiza notas por status
+  // Organiza notas por coluna baseado no groupBy
   const notesByColumn = useMemo(() => {
     const map: Record<string, NoteItem[]> = {};
-    
+
     // Inicializa colunas vazias
     columns.forEach(col => {
       map[col.id] = [];
@@ -83,16 +88,19 @@ export function ProjectKanban({
         dueDate: file.dueDate || null,
       };
 
-      const columnId = note.status || 'no_status';
+      // Usa o valor da propriedade de agrupamento
+      const groupValue = (file as any)[groupByField] || (file as any)[groupByField.replace('_', '')];
+      const columnId = groupValue || `no_${groupByField}`;
+
       if (map[columnId]) {
         map[columnId].push(note);
       } else {
-        map['no_status'].push(note);
+        map[`no_${groupByField}`].push(note);
       }
     });
 
     return map;
-  }, [files, columns, workspace.path]);
+  }, [files, columns, workspace.path, groupByField]);
 
   const sensors = useSensors(
     useSensor(PointerSensor, {

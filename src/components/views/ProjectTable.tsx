@@ -8,7 +8,7 @@ import {
   type SortingState,
 } from '@tanstack/react-table';
 import { ArrowUpDown, FileText, AlertCircle } from 'lucide-react';
-import type { Workspace, PropertyDefinition } from '../../types';
+import type { Workspace, PropertyDefinition, VallNotesView } from '../../types';
 import { readFolderConfig } from '../../services/folderConfig';
 import { useProjectFiles, useUpdateNoteProperty } from '../../hooks/useProjectFiles';
 import { useQuery } from '@tanstack/react-query';
@@ -20,6 +20,7 @@ interface ProjectTableProps {
   folderPath: string;
   folderRelativePath: string;
   onSelectNote: (relativePath: string) => void;
+  view?: VallNotesView;
 }
 
 interface NoteRow {
@@ -34,8 +35,16 @@ interface NoteRow {
 
 const columnHelper = createColumnHelper<NoteRow>();
 
-export function ProjectTable({ workspace, folderPath, folderRelativePath, onSelectNote }: ProjectTableProps) {
-  const [sorting, setSorting] = useState<SortingState>([]);
+export function ProjectTable({ workspace, folderPath, folderRelativePath, onSelectNote, view }: ProjectTableProps) {
+  // Usa sorting da view se disponível
+  const initialSorting = useMemo(() => {
+    if (view?.sortBy) {
+      return [{ id: view.sortBy, desc: view.sortDirection === 'desc' }];
+    }
+    return [];
+  }, [view]);
+  
+  const [sorting, setSorting] = useState<SortingState>(initialSorting);
   
   // React Query hooks
   const { data: files = [], isLoading: isLoadingFiles, error: filesError } = useProjectFiles(
@@ -54,8 +63,21 @@ export function ProjectTable({ workspace, folderPath, folderRelativePath, onSele
   // Transforma dados para o formato da tabela - MEMOIZADO para evitar re-renders
   const notes: NoteRow[] = useMemo(() => {
     if (!files || files.length === 0) return [];
-    
-    return files.map(file => ({
+
+    let filteredFiles = files;
+
+    // Aplica filtros da view se existirem
+    if (view?.filters) {
+      filteredFiles = files.filter(file => {
+        return Object.entries(view.filters!).every(([key, filterValue]) => {
+          if (!filterValue) return true;
+          const fileValue = (file as any)[key];
+          return fileValue === filterValue;
+        });
+      });
+    }
+
+    return filteredFiles.map(file => ({
       id: file.id,
       title: file.title || file.name.replace('.json', ''),
       relativePath: file.id.replace(workspace.path, '').replace(/^[/\\]/, ''),
@@ -64,7 +86,7 @@ export function ProjectTable({ workspace, folderPath, folderRelativePath, onSele
       dueDate: file.dueDate || null,
       updatedAt: file.updatedAt,
     }));
-  }, [files, workspace.path]);
+  }, [files, workspace.path, view?.filters]);
 
   // Handler para atualizar propriedade - MEMOIZADO
   const handlePropertyChange = useCallback(async (
