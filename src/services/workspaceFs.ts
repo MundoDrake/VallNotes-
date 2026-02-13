@@ -1,9 +1,9 @@
 import { mkdir, rename, remove, writeTextFile, readTextFile, exists } from "@tauri-apps/plugin-fs";
 import { join } from "@tauri-apps/api/path";
-import type { Workspace, Note, PropertyValue } from "../types";
-import { createEmptyNote } from "../types/notion";
+import type { Workspace, Note } from "../types";
 
-import { readFolderConfig } from "./folderConfig";
+import { readVallNotesConfig } from "./vallnotes";
+import { createDefaultFrontmatter, writeNoteWithFrontmatter, readNoteWithFrontmatter, frontmatterToVallNotesProperties } from "./frontmatter";
 
 // ============================================
 // CRIAÇÃO
@@ -35,7 +35,7 @@ export async function createFolder(
 }
 
 /**
- * Cria uma nova nota no workspace
+ * Cria uma nova nota no workspace (formato Markdown com frontmatter YAML)
  * @param workspace Workspace onde criar
  * @param parentPath Caminho da pasta pai (null para raiz)
  * @param title Título da nota
@@ -50,40 +50,38 @@ export async function createNote(
 
   // Gera nome de arquivo seguro a partir do título
   const fileName = generateSafeFileName(title);
-  let fullPath = await join(targetDir, `${fileName}.json`);
+  let fullPath = await join(targetDir, `${fileName}.md`);
 
   // Se já existe, adiciona número
   let counter = 1;
   const baseName = fileName;
   while (await exists(fullPath)) {
     const numberedName = `${baseName} (${counter})`;
-    fullPath = await join(targetDir, `${numberedName}.json`);
+    fullPath = await join(targetDir, `${numberedName}.md`);
     counter++;
   }
 
-  // Verifica se a pasta pai tem configuração (Database)
-  let properties: PropertyValue[] | undefined;
+  // Verifica se a pasta pai é um project (tem VallNotes config)
+  let properties: any[] | undefined;
 
   if (parentPath) {
-    const folderConfig = await readFolderConfig(parentPath);
-    if (folderConfig) {
-      // Aplica propriedades padrão da configuração
-      properties = folderConfig.properties.map(prop => {
-        const value = prop.defaultValue || null;
-        return {
-          propertyId: prop.id,
-          value,
-        };
-      });
-
+    const vallnotesConfig = await readVallNotesConfig(parentPath);
+    if (vallnotesConfig && vallnotesConfig.type === 'project') {
+      // Herda propriedades do project
+      properties = vallnotesConfig.properties;
     }
   }
 
-  // Cria nota com propriedades (herança do Database)
-  const note = createEmptyNote(title, properties);
+  // Cria frontmatter com propriedades padrão
+  const frontmatter = createDefaultFrontmatter(title, properties);
 
-  // Salva arquivo
-  await writeTextFile(fullPath, JSON.stringify(note, null, 2));
+  // Corpo inicial da nota
+  const body = `# ${title}\n\n`;
+
+  // Salva arquivo Markdown com frontmatter
+  await writeNoteWithFrontmatter(fullPath, frontmatter, body);
+
+  console.log('[workspaceFs] Nota criada com frontmatter:', fullPath);
 
   // Retorna caminho relativo
   const relativePath = fullPath.replace(workspace.path, "").replace(/^[/\\]/, "");
@@ -168,20 +166,40 @@ export async function deleteItem(itemPath: string): Promise<void> {
 
 /**
  * Lê uma nota pelo caminho relativo
+ * Suporta tanto .md (com frontmatter) quanto .json (legado)
  * @param workspace Workspace
- * @param relativePath Caminho relativo (ex: "pasta/nota.json")
+ * @param relativePath Caminho relativo (ex: "pasta/nota.md")
  */
 export async function readNoteByPath(
   workspace: Workspace,
   relativePath: string
 ): Promise<Note | null> {
   const fullPath = await join(workspace.path, relativePath);
-  
+
   if (!(await exists(fullPath))) {
     return null;
   }
 
   try {
+    // Se for arquivo .md, lê com frontmatter
+    if (relativePath.endsWith('.md')) {
+      const { frontmatter } = await readNoteWithFrontmatter(fullPath);
+
+      // Converte frontmatter para formato Note
+      const note: Note = {
+        id: relativePath,
+        title: frontmatter.title || relativePath.split('/').pop()?.replace('.md', '') || 'Sem título',
+        blocks: [], // Blocks vazios - serão carregados pelo editor
+        properties: frontmatterToVallNotesProperties(frontmatter),
+        createdAt: frontmatter.created || new Date().toISOString(),
+        updatedAt: frontmatter.updated || new Date().toISOString(),
+        version: '1.0',
+      };
+
+      return note;
+    }
+
+    // Legado: arquivo .json
     const content = await readTextFile(fullPath);
     return JSON.parse(content) as Note;
   } catch (error) {
