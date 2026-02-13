@@ -261,3 +261,56 @@ export interface FolderConfig {
   viewSettings?: ViewSettings;
   version?: string;
 }
+
+// ============================================
+// VALLNOTES CONFIG (NOVO SISTEMA - FASE 1)
+// ============================================
+
+export type VallNotesType = 'folder' | 'project' | 'space';
+
+export interface VallNotesView {
+  id: string;
+  name: string;
+  layout: 'list' | 'board' | 'table' | 'calendar' | 'explorer';
+  groupBy?: string;
+  sortBy?: string;
+  sortDirection?: 'asc' | 'desc';
+  filters?: Record<string, any>;
+  visibleProperties?: string[];
+}
+
+export interface VallNotesProperty {
+  id: string;
+  name: string;
+  type: 'select' | 'multi_select' | 'text' | 'number' | 'date' | 'checkbox' | 'url';
+  options?: Array<{
+    value: string;
+    label: string;
+    color?: string;
+    icon?: string;
+  }>;
+  defaultValue?: string | string[] | number | boolean;
+}
+
+export interface VallNotesConfig {
+  version: string;
+  type: VallNotesType;
+  name: string;
+  icon?: string;
+  description?: string;
+  defaultView?: 'list' | 'board' | 'table' | 'calendar' | 'explorer';
+  
+  // Apenas para type: 'project'
+  properties?: VallNotesProperty[];
+  views?: VallNotesView[];
+  
+  // Apenas para type: 'space'
+  children?: {
+    projects: string[]; // paths dos projects filhos
+    folders: string[];  // paths das folders filhas
+  };
+  
+  // Metadata
+  createdAt?: string;
+  updatedAt?: string;
+}

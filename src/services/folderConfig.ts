@@ -1,6 +1,12 @@
 import { join } from '@tauri-apps/api/path';
 import { exists, readTextFile, writeTextFile } from '@tauri-apps/plugin-fs';
 import type { FolderConfig, PropertyDefinition } from '../types';
+import { readVallNotesConfig } from './vallnotes';
+
+// ============================================
+// DEPRECATED: Este arquivo está em transição para vallnotes.ts
+// Mantido para backward compatibility
+// ============================================
 
 export const DEFAULT_FOLDER_CONFIG: FolderConfig = {
   version: "1.0",
@@ -34,14 +40,29 @@ export const DEFAULT_FOLDER_CONFIG: FolderConfig = {
 
 export async function readFolderConfig(folderPath: string): Promise<FolderConfig | null> {
   try {
-    const configPath = await join(folderPath, '.folder-config.json');
+    // Tenta ler usando novo sistema VallNotes (com migração automática)
+    const vallnotes = await readVallNotesConfig(folderPath);
     
-    if (!(await exists(configPath))) {
-      return null;
+    if (vallnotes && vallnotes.type === 'project') {
+      // Converte VallNotesConfig de volta para FolderConfig (compatibilidade)
+      return {
+        version: vallnotes.version,
+        properties: (vallnotes.properties || []) as PropertyDefinition[],
+        viewSettings: {
+          defaultView: vallnotes.defaultView === 'board' ? 'kanban' : 
+                      vallnotes.defaultView === 'table' ? 'table' : 'kanban',
+        },
+      };
     }
     
-    const content = await readTextFile(configPath);
-    return JSON.parse(content) as FolderConfig;
+    // Fallback: tenta ler arquivo legado diretamente
+    const configPath = await join(folderPath, '.folder-config.json');
+    if (await exists(configPath)) {
+      const content = await readTextFile(configPath);
+      return JSON.parse(content) as FolderConfig;
+    }
+    
+    return null;
   } catch (error) {
     console.error("[folderConfig] Erro ao ler config:", error);
     return null;
@@ -104,7 +125,7 @@ export function getPropertyDefinition(
 
 export function getDefaultPropertyValue(
   definition: PropertyDefinition
-): string | string[] | null {
+): string | number | string[] | null {
   if (definition.defaultValue !== undefined) {
     return definition.defaultValue;
   }
