@@ -14,6 +14,7 @@ import { useProjectFiles, useUpdateNoteProperty } from '../../hooks/useProjectFi
 import { useQuery } from '@tanstack/react-query';
 import { queryKeys } from '../../lib/queryClient';
 import { PropertyBadge } from '../properties/PropertyBadge';
+import { applyFilters, sortNotes } from '../../services/filtering';
 
 interface ProjectTableProps {
   workspace: Workspace;
@@ -21,6 +22,10 @@ interface ProjectTableProps {
   folderRelativePath: string;
   onSelectNote: (relativePath: string) => void;
   view?: VallNotesView;
+  filters?: {
+    modules?: string[];
+    cycles?: string[];
+  };
 }
 
 interface NoteRow {
@@ -31,11 +36,14 @@ interface NoteRow {
   priority: string | null;
   dueDate: string | null;
   updatedAt: string | null;
+  [key: string]: any;
 }
 
 const columnHelper = createColumnHelper<NoteRow>();
 
-export function ProjectTable({ workspace, folderPath, folderRelativePath, onSelectNote, view }: ProjectTableProps) {
+export function ProjectTable({ workspace, folderPath, folderRelativePath, onSelectNote, view, filters }: ProjectTableProps) {
+  console.log('[ProjectTable] Inicializando:', { folderPath, folderRelativePath, workspace: workspace.id });
+  
   // Usa sorting da view se disponível
   const initialSorting = useMemo(() => {
     if (view?.sortBy) {
@@ -52,6 +60,8 @@ export function ProjectTable({ workspace, folderPath, folderRelativePath, onSele
     folderRelativePath
   );
   
+  console.log('[ProjectTable] useProjectFiles retornou:', { filesCount: files.length, isLoading: isLoadingFiles, error: filesError });
+  
   const { data: folderConfig, error: configError } = useQuery({
     queryKey: queryKeys.folderConfig(folderPath),
     queryFn: () => readFolderConfig(folderPath),
@@ -66,15 +76,30 @@ export function ProjectTable({ workspace, folderPath, folderRelativePath, onSele
 
     let filteredFiles = files;
 
-    // Aplica filtros da view se existirem
+    // Filtra arquivos de configuração internos (dotfiles)
+    filteredFiles = filteredFiles.filter(file => {
+      const name = file.name || file.title || '';
+      return !name.startsWith('.');
+    });
+
+    // Aplica filtros compostos da view
     if (view?.filters) {
-      filteredFiles = files.filter(file => {
-        return Object.entries(view.filters!).every(([key, filterValue]) => {
-          if (!filterValue) return true;
-          const fileValue = (file as any)[key];
-          return fileValue === filterValue;
-        });
+      const filtered = applyFilters(filteredFiles as any, view.filters);
+      filteredFiles = filtered as unknown as typeof filteredFiles;
+    }
+
+    // Aplica filtros de modules (da sidebar)
+    if (filters?.modules && filters.modules.length > 0) {
+      filteredFiles = filteredFiles.filter(file => {
+        const fileModules = (file as any).modules || [];
+        return filters.modules!.some(moduleId => fileModules.includes(moduleId));
       });
+    }
+
+    // Aplica ordenação da view
+    if (view?.sortBy) {
+      const sorted = sortNotes(filteredFiles as any, view.sortBy, view.sortDirection);
+      filteredFiles = sorted as unknown as typeof filteredFiles;
     }
 
     return filteredFiles.map(file => ({
@@ -86,13 +111,13 @@ export function ProjectTable({ workspace, folderPath, folderRelativePath, onSele
       dueDate: file.dueDate || null,
       updatedAt: file.updatedAt,
     }));
-  }, [files, workspace.path, view?.filters]);
+  }, [files, workspace.path, view?.filters, view?.sortBy, view?.sortDirection, filters?.modules]);
 
   // Handler para atualizar propriedade - MEMOIZADO
   const handlePropertyChange = useCallback(async (
-    relativePath: string, 
-    propertyId: string, 
-    value: string | string[] | null
+    relativePath: string,
+    propertyId: string,
+    value: string | string[] | number | null
   ) => {
     try {
       await updateProperty.mutateAsync({
@@ -110,6 +135,7 @@ export function ProjectTable({ workspace, folderPath, folderRelativePath, onSele
   const createPropertyColumn = useCallback((propDef: PropertyDefinition) => {
     if (propDef.id === 'status') {
       return columnHelper.accessor('status', {
+        id: 'status',
         header: 'Status',
         cell: info => {
           const value = info.getValue();
@@ -126,6 +152,7 @@ export function ProjectTable({ workspace, folderPath, folderRelativePath, onSele
     
     if (propDef.id === 'priority') {
       return columnHelper.accessor('priority', {
+        id: 'priority',
         header: 'Prioridade',
         cell: info => {
           const value = info.getValue();
@@ -142,11 +169,12 @@ export function ProjectTable({ workspace, folderPath, folderRelativePath, onSele
     
     if (propDef.id === 'due_date') {
       return columnHelper.accessor('dueDate', {
+        id: 'due_date',
         header: 'Data',
         cell: info => {
           const value = info.getValue();
           if (!value) return <span className="text-gray-300">-</span>;
-          
+
           const date = new Date(value);
           return (
             <span className="text-xs text-gray-600">
@@ -156,14 +184,31 @@ export function ProjectTable({ workspace, folderPath, folderRelativePath, onSele
         },
       });
     }
-    
-    return null;
+
+    // Coluna genérica para qualquer propriedade usando PropertyBadge
+    if (!propDef.id) return null;
+    return {
+      id: propDef.id,
+      accessorFn: (row: NoteRow) => row[propDef.id],
+      header: propDef.name,
+      cell: (info: any) => {
+        const value = info.getValue();
+        return (
+          <PropertyBadge
+            definition={propDef}
+            value={value !== null && value !== undefined ? { propertyId: propDef.id, value } : undefined}
+            onChange={(val) => handlePropertyChange(info.row.original.relativePath, propDef.id, val)}
+          />
+        );
+      },
+    } as any;
   }, [handlePropertyChange]);
 
   // Criação das colunas - MEMOIZADA para evitar recriação em cada render
   const columns = useMemo(() => {
     const cols = [
       columnHelper.accessor('title', {
+        id: 'title',
         header: 'Título',
         cell: info => (
           <button
