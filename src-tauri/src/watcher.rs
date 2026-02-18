@@ -5,16 +5,11 @@ use std::sync::Arc;
 use tauri::{AppHandle, Emitter, Manager};
 use tokio::sync::{mpsc, Mutex};
 
-use crate::models::Item;
-
 /// Eventos emitidos para o Frontend
 #[derive(Debug, Clone, serde::Serialize)]
 #[serde(tag = "type", content = "payload")]
 pub enum AppEvent {
-    ItemUpdated { item: Item },
-    ItemDeleted { id: String },
     RefreshWorkspace { workspace_id: String },
-    BatchUpdate { items: Vec<Item>, deleted_ids: Vec<String> },
     ScanComplete { workspace_id: String },
 }
 
@@ -133,8 +128,8 @@ async fn process_events(app_handle: AppHandle, mut rx: EventReceiver) {
                      should_scan = true;
                 }
                 notify::EventKind::Modify(_) => {
-                    // Modificação de arquivo JSON -> Tenta update direto
-                    if path.extension().map_or(false, |e| e == "json") {
+                    // Modificação de arquivo JSON ou MD -> Tenta update direto
+                    if path.extension().map_or(false, |e| e == "json" || e == "md") {
                         files_to_update.push(path);
                     }
                 }
