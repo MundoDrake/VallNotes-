@@ -6,8 +6,8 @@ import { StatusIcon } from './StatusIcon';
 
 interface PropertyPopoverProps {
   definition: PropertyDefinition;
-  value: string | string[] | null;
-  onChange: (value: string | string[] | null) => void;
+  value: string | string[] | number | null;
+  onChange: (value: string | string[] | number | null) => void;
   onClose: () => void;
 }
 
@@ -170,6 +170,63 @@ export function PropertyPopover({ definition, value, onChange, onClose }: Proper
             "
           >
             Remover data
+          </button>
+        )}
+      </div>
+    );
+  }
+  
+  if (definition.type === 'number') {
+    const currentNumber = value as number | null;
+    
+    return (
+      <div
+        ref={popoverRef}
+        className="
+          absolute z-50 mt-1 bg-white dark:bg-gray-800 
+          rounded-lg shadow-lg border border-gray-200 dark:border-gray-700
+          p-3 animate-in fade-in zoom-in-95 duration-100
+        "
+        style={{ top: '100%', left: 0 }}
+      >
+        <div className="text-xs font-medium text-gray-500 dark:text-gray-400 mb-2">
+          {definition.name}
+        </div>
+        
+        <input
+          type="number"
+          value={currentNumber ?? ''}
+          onChange={(e) => {
+            const val = e.target.value;
+            onChange(val === '' ? null : Number(val));
+          }}
+          onBlur={() => onClose()}
+          onKeyDown={(e) => {
+            if (e.key === 'Enter') {
+              onClose();
+            }
+          }}
+          className="
+            w-full px-2 py-1.5 text-sm border border-gray-200 dark:border-gray-700 rounded
+            bg-white dark:bg-gray-800 text-gray-900 dark:text-gray-100
+            focus:outline-none focus:ring-2 focus:ring-blue-500
+          "
+          placeholder="Digite um número..."
+          autoFocus
+        />
+        
+        {currentNumber !== null && currentNumber !== undefined && (
+          <button
+            onClick={() => {
+              onChange(null);
+              onClose();
+            }}
+            className="
+              mt-2 w-full text-xs text-red-600 hover:text-red-700 
+              hover:bg-red-50 dark:hover:bg-red-900/20 py-1 rounded transition-colors
+            "
+          >
+            Limpar
           </button>
         )}
       </div>

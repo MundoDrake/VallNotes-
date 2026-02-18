@@ -1,4 +1,4 @@
-import { useMemo, useState } from 'react';
+import { useMemo, useState, memo } from 'react';
 import {
   DndContext,
   DragOverlay,
@@ -18,6 +18,7 @@ import type { Workspace, FolderConfig, VallNotesView } from '../../types';
 import { useProjectFiles, useMoveNoteStatus } from '../../hooks/useProjectFiles';
 import { KanbanColumn } from './KanbanColumn';
 import { KanbanCard } from './KanbanCard';
+import { applyFilters, sortNotes } from '../../services/filtering';
 
 interface ProjectKanbanProps {
   workspace: Workspace;
@@ -26,6 +27,10 @@ interface ProjectKanbanProps {
   folderConfig: FolderConfig;
   onSelectNote: (relativePath: string) => void;
   view?: VallNotesView;
+  filters?: {
+    modules?: string[];
+    cycles?: string[];
+  };
 }
 
 interface NoteItem {
@@ -37,13 +42,14 @@ interface NoteItem {
   dueDate: string | null;
 }
 
-export function ProjectKanban({
+export const ProjectKanban = memo(function ProjectKanban({
   workspace,
   folderPath: _folderPath,
   folderRelativePath,
   folderConfig,
   onSelectNote,
   view,
+  filters,
 }: ProjectKanbanProps) {
   const { data: files = [], isLoading, error } = useProjectFiles(workspace.id, folderRelativePath);
   const moveNoteStatus = useMoveNoteStatus();
@@ -77,8 +83,29 @@ export function ProjectKanban({
       map[col.id] = [];
     });
 
+    // Aplica filtros da view
+    let filteredFiles = files;
+    if (view?.filters) {
+      const result = applyFilters(filteredFiles as unknown as any[], view.filters);
+      filteredFiles = result as unknown as typeof filteredFiles;
+    }
+
+    // Aplica filtros de modules (da sidebar)
+    if (filters?.modules && filters.modules.length > 0) {
+      filteredFiles = filteredFiles.filter(file => {
+        const fileModules = (file as any).modules || [];
+        return filters.modules!.some(moduleId => fileModules.includes(moduleId));
+      });
+    }
+
+    // Aplica ordenação da view
+    if (view?.sortBy) {
+      const result = sortNotes(filteredFiles as unknown as any[], view.sortBy, view.sortDirection);
+      filteredFiles = result as unknown as typeof filteredFiles;
+    }
+
     // Distribui notas
-    files.forEach(file => {
+    filteredFiles.forEach(file => {
       const note: NoteItem = {
         id: file.id,
         title: file.title || file.name.replace('.json', ''),
@@ -100,7 +127,7 @@ export function ProjectKanban({
     });
 
     return map;
-  }, [files, columns, workspace.path, groupByField]);
+  }, [files, columns, workspace.path, groupByField, view?.filters, view?.sortBy, view?.sortDirection, filters?.modules]);
 
   const sensors = useSensors(
     useSensor(PointerSensor, {
@@ -240,4 +267,4 @@ export function ProjectKanban({
       </DndContext>
     </div>
   );
-}
+});

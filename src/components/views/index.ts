@@ -13,3 +13,4 @@ export { CalendarView } from './CalendarView';
 
 // Common components
 export { FilterBar, BulkActionBar } from './common';
+export { FilterBuilder } from './FilterBuilder';

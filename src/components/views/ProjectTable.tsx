@@ -1,4 +1,4 @@
-import { useState, useMemo, useCallback } from 'react';
+import { useState, useMemo, useCallback, memo } from 'react';
 import {
   useReactTable,
   getCoreRowModel,
@@ -41,8 +41,7 @@ interface NoteRow {
 
 const columnHelper = createColumnHelper<NoteRow>();
 
-export function ProjectTable({ workspace, folderPath, folderRelativePath, onSelectNote, view, filters }: ProjectTableProps) {
-  console.log('[ProjectTable] Inicializando:', { folderPath, folderRelativePath, workspace: workspace.id });
+export const ProjectTable = memo(function ProjectTable({ workspace, folderPath, folderRelativePath, onSelectNote, view, filters }: ProjectTableProps) {
   
   // Usa sorting da view se disponível
   const initialSorting = useMemo(() => {
@@ -60,7 +59,7 @@ export function ProjectTable({ workspace, folderPath, folderRelativePath, onSele
     folderRelativePath
   );
   
-  console.log('[ProjectTable] useProjectFiles retornou:', { filesCount: files.length, isLoading: isLoadingFiles, error: filesError });
+
   
   const { data: folderConfig, error: configError } = useQuery({
     queryKey: queryKeys.folderConfig(folderPath),
@@ -314,4 +313,4 @@ export function ProjectTable({ workspace, folderPath, folderRelativePath, onSele
       )}
     </div>
   );
-}
+});

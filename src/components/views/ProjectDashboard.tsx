@@ -1,13 +1,13 @@
 import { useEffect, useState } from 'react';
 import { ArrowLeft, LayoutGrid, Settings } from 'lucide-react';
 import type { Workspace, VallNotesConfig, VallNotesView, FolderConfig } from '../../types';
-import { readVallNotesConfig } from '../../services/vallnotes';
+import { readVallNotesConfig, writeVallNotesConfig } from '../../services/vallnotes';
 import { useWorkspaceStore } from '../../stores/workspaceStore';
 import { ProjectTable } from './ProjectTable';
 import { ProjectKanban } from './ProjectKanban';
-import { SpaceDashboard } from './SpaceDashboard';
 import { ViewTabs } from './ViewTabs';
 import { ViewModal } from './ViewModal';
+import { ProjectSettingsModal } from './ProjectSettingsModal';
 import { createView, updateView, deleteView, duplicateView } from '../../services/views';
 
 // Helper para converter VallNotesConfig para FolderConfig (compatibilidade)
@@ -34,6 +34,10 @@ interface ProjectDashboardProps {
   folderPath: string;
   folderRelativePath: string;
   folderName: string;
+  filters?: {
+    modules?: string[];
+    cycles?: string[];
+  };
   onBack: () => void;
   onSelectNote: (relativePath: string) => void;
 }
@@ -43,21 +47,33 @@ export function ProjectDashboard({
   folderPath,
   folderRelativePath,
   folderName,
+  filters,
   onBack,
   onSelectNote
 }: ProjectDashboardProps) {
+  console.log('[ProjectDashboard] Renderizando:', { folderPath, folderRelativePath, folderName });
+  
   const [folderConfig, setFolderConfigState] = useState<VallNotesConfig | null>(null);
   const [activeViewId, setActiveViewId] = useState<string | null>(null);
   const [isModalOpen, setIsModalOpen] = useState(false);
   const [editingView, setEditingView] = useState<VallNotesView | null>(null);
+  const [isSettingsOpen, setIsSettingsOpen] = useState(false);
 
-  // Cache do workspace store
-  const folderConfigsCache = useWorkspaceStore((state) => state.folderConfigsCache);
+  // Cache do workspace store - usa apenas a config específica desta pasta
+  const cachedConfig = useWorkspaceStore(
+    (state) => state.folderConfigsCache[folderPath]
+  );
   const setFolderConfig = useWorkspaceStore((state) => state.setFolderConfig);
 
   useEffect(() => {
-    loadConfig();
-  }, [folderPath, folderConfigsCache]);
+    if (cachedConfig !== undefined) {
+      // Se já tem no cache, usa diretamente
+      setFolderConfigState(cachedConfig);
+    } else {
+      // Senão, carrega do disco
+      loadConfig();
+    }
+  }, [folderPath, cachedConfig]);
 
   // Atualiza view ativa quando config muda
   useEffect(() => {
@@ -72,14 +88,7 @@ export function ProjectDashboard({
 
   async function loadConfig() {
     try {
-      // Primeiro verifica no cache
-      const cachedConfig = folderConfigsCache[folderPath];
-      if (cachedConfig !== undefined) {
-        setFolderConfigState(cachedConfig);
-        return;
-      }
-
-      // Se não está no cache, lê do disco e salva no cache
+      // Lê do disco e salva no cache
       const config = await readVallNotesConfig(folderPath);
       setFolderConfigState(config);
       setFolderConfig(folderPath, config);
@@ -126,23 +135,43 @@ export function ProjectDashboard({
     }
   };
 
-  const activeView = folderConfig?.views?.find(v => v.id === activeViewId);
+  const handleSaveSettings = async (updates: Partial<VallNotesConfig>) => {
+    if (!folderConfig) return;
+    
+    try {
+      const updatedConfig = {
+        ...folderConfig,
+        ...updates,
+        updatedAt: new Date().toISOString(),
+      };
+      
+      await writeVallNotesConfig(folderPath, updatedConfig);
+      await loadConfig();
+    } catch (error) {
+      console.error('Erro ao salvar configurações:', error);
+    }
+  };
 
-  // Se for um Space, renderiza o SpaceDashboard
-  if (folderConfig?.type === 'space') {
+  const activeView = folderConfig?.views?.find(v => v.id === activeViewId);
+  
+  console.log('[ProjectDashboard] Estado:', { 
+    folderConfig: folderConfig ? 'presente' : 'null', 
+    folderConfigType: folderConfig?.type,
+    viewsCount: folderConfig?.views?.length || 0,
+    activeViewId, 
+    activeView: activeView ? 'presente' : 'null',
+    hasProperties: !!folderConfig?.properties?.length
+  });
+
+  // Validação: só deve ser usado para projects
+  if (folderConfig?.type !== 'project') {
     return (
-      <SpaceDashboard
-        workspace={workspace}
-        folderPath={folderPath}
-        folderRelativePath={folderRelativePath}
-        folderName={folderName}
-        onBack={onBack}
-        onSelectProject={(projectPath) => {
-          // Navega para o project selecionado
-          console.log('[ProjectDashboard] Selecionando project:', projectPath);
-          // TODO: Implementar navegação para project
-        }}
-      />
+      <div className="h-full flex items-center justify-center text-gray-400">
+        <div className="text-center">
+          <p className="text-lg mb-2">Tipo inválido</p>
+          <p className="text-sm">Esta pasta não é um Project</p>
+        </div>
+      </div>
     );
   }
 
@@ -201,6 +230,7 @@ export function ProjectDashboard({
             </button>
           )}
           <button
+            onClick={() => setIsSettingsOpen(true)}
             className="p-2 text-gray-500 hover:text-gray-700 dark:hover:text-gray-300 hover:bg-gray-100 dark:hover:bg-gray-800 rounded-lg transition-colors"
             title="Configurações"
           >
@@ -219,6 +249,7 @@ export function ProjectDashboard({
               folderRelativePath={folderRelativePath}
               onSelectNote={onSelectNote}
               view={activeView}
+              filters={filters}
             />
           ) : activeView.layout === 'board' ? (
             folderConfig ? (
@@ -229,6 +260,7 @@ export function ProjectDashboard({
                 folderConfig={convertToFolderConfig(folderConfig)!}
                 onSelectNote={onSelectNote}
                 view={activeView}
+                filters={filters}
               />
             ) : null
           ) : null
@@ -257,6 +289,16 @@ export function ProjectDashboard({
         view={editingView}
         properties={folderConfig?.properties || []}
       />
+
+      {/* Project Settings Modal */}
+      {folderConfig && (
+        <ProjectSettingsModal
+          isOpen={isSettingsOpen}
+          onClose={() => setIsSettingsOpen(false)}
+          config={folderConfig}
+          onSave={handleSaveSettings}
+        />
+      )}
     </div>
   );
 }

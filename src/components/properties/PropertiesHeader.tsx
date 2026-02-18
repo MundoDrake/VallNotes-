@@ -48,7 +48,7 @@ export function PropertiesHeader({
   // Tem config, renderizar badges
   const currentProperties = note.properties || [];
   
-  const handlePropertyChange = (propertyId: string, value: string | string[] | null) => {
+  const handlePropertyChange = (propertyId: string, value: string | string[] | number | null) => {
     const newProperties = [...currentProperties];
     const existingIndex = newProperties.findIndex(p => p.propertyId === propertyId);
     

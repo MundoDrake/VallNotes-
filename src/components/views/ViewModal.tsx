@@ -1,6 +1,7 @@
 import { useState, useEffect } from 'react';
 import { X, LayoutGrid, Table, List, Calendar } from 'lucide-react';
-import type { VallNotesView, VallNotesProperty } from '../../types';
+import type { VallNotesView, VallNotesProperty, FilterGroup } from '../../types';
+import { FilterBuilder } from './FilterBuilder';
 
 interface ViewModalProps {
   isOpen: boolean;
@@ -24,6 +25,7 @@ export function ViewModal({ isOpen, onClose, onSave, view, properties }: ViewMod
   const [sortBy, setSortBy] = useState<string>('');
   const [sortDirection, setSortDirection] = useState<'asc' | 'desc'>('asc');
   const [visibleProperties, setVisibleProperties] = useState<string[]>([]);
+  const [filters, setFilters] = useState<FilterGroup | undefined>(undefined);
 
   const isEditing = !!view;
 
@@ -35,6 +37,7 @@ export function ViewModal({ isOpen, onClose, onSave, view, properties }: ViewMod
       setSortBy(view.sortBy || '');
       setSortDirection(view.sortDirection || 'asc');
       setVisibleProperties(view.visibleProperties || properties.map(p => p.id));
+      setFilters(view.filters);
     } else {
       setName('');
       setLayout('board');
@@ -42,6 +45,7 @@ export function ViewModal({ isOpen, onClose, onSave, view, properties }: ViewMod
       setSortBy('');
       setSortDirection('asc');
       setVisibleProperties(properties.map(p => p.id));
+      setFilters(undefined);
     }
   }, [view, properties, isOpen]);
 
@@ -56,6 +60,7 @@ export function ViewModal({ isOpen, onClose, onSave, view, properties }: ViewMod
       groupBy: groupBy || undefined,
       sortBy: sortBy || undefined,
       sortDirection,
+      filters,
       visibleProperties: visibleProperties.length > 0 ? visibleProperties : undefined,
     });
     onClose();
@@ -219,6 +224,13 @@ export function ViewModal({ isOpen, onClose, onSave, view, properties }: ViewMod
               ))}
             </div>
           </div>
+
+          {/* Filters */}
+          <FilterBuilder
+            filterGroup={filters}
+            properties={properties}
+            onChange={setFilters}
+          />
         </div>
 
         {/* Footer */}

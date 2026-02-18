@@ -66,15 +66,23 @@ export function ViewTabs({
               <span className="max-w-[120px] truncate">{view.name}</span>
               
               {isActive && (
-                <button
+                <span
                   onClick={(e) => {
                     e.stopPropagation();
                     setMenuOpen(isMenuOpen ? null : view.id);
                   }}
-                  className="ml-1 p-0.5 hover:bg-gray-200 dark:hover:bg-gray-700 rounded"
+                  className="ml-1 p-0.5 hover:bg-gray-200 dark:hover:bg-gray-700 rounded cursor-pointer"
+                  role="button"
+                  tabIndex={0}
+                  onKeyDown={(e) => {
+                    if (e.key === 'Enter' || e.key === ' ') {
+                      e.stopPropagation();
+                      setMenuOpen(isMenuOpen ? null : view.id);
+                    }
+                  }}
                 >
                   <MoreHorizontal className="w-3 h-3" />
-                </button>
+                </span>
               )}
             </button>
 

@@ -8,7 +8,7 @@ import { PropertyPopover } from './PropertyPopover';
 interface PropertyBadgeProps {
   definition: PropertyDefinition;
   value: PropertyValue | undefined;
-  onChange: (value: string | string[] | null) => void;
+  onChange: (value: string | string[] | number | null) => void;
 }
 
 export function PropertyBadge({ definition, value, onChange }: PropertyBadgeProps) {
@@ -114,6 +114,33 @@ export function PropertyBadge({ definition, value, onChange }: PropertyBadgeProp
           <PropertyPopover
             definition={definition}
             value={currentValue as string}
+            onChange={onChange}
+            onClose={() => setIsOpen(false)}
+          />
+        )}
+      </div>
+    );
+  }
+  
+  if (definition.type === 'number') {
+    const numValue = currentValue as number | null;
+    
+    return (
+      <div className="relative inline-block">
+        <button
+          onClick={() => setIsOpen(true)}
+          className="
+            inline-flex items-center gap-1 px-2 py-1 rounded text-xs font-medium
+            text-gray-600 hover:bg-gray-100 transition-colors
+          "
+        >
+          {numValue !== null && numValue !== undefined ? numValue : definition.name}
+        </button>
+        
+        {isOpen && (
+          <PropertyPopover
+            definition={definition}
+            value={numValue}
             onChange={onChange}
             onClose={() => setIsOpen(false)}
           />
