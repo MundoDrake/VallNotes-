@@ -266,7 +266,42 @@ export interface FolderConfig {
 // VALLNOTES CONFIG (NOVO SISTEMA - FASE 1)
 // ============================================
 
-export type VallNotesType = 'folder' | 'project' | 'space';
+export type VallNotesType = 'folder' | 'project';
+
+// Tipos de filtros compostos
+export type FilterOperator = 'equals' | 'not_equals' | 'contains' | 'not_contains' | 'gt' | 'gte' | 'lt' | 'lte' | 'is_empty' | 'is_not_empty';
+
+export interface FilterCondition {
+  id: string;
+  property: string;
+  operator: FilterOperator;
+  value?: string | string[] | number | boolean | null;
+}
+
+export type FilterGroupOperator = 'AND' | 'OR';
+
+export interface FilterGroup {
+  operator: FilterGroupOperator;
+  conditions: FilterCondition[];
+}
+
+// Module (agrupamento temático many-to-many)
+export interface VallNotesModule {
+  id: string;
+  name: string;
+  description?: string;
+  color?: string;
+  status?: 'planned' | 'in_progress' | 'completed';
+}
+
+// Cycle (agrupamento temporal - sprints)
+export interface VallNotesCycle {
+  id: string;
+  name: string;
+  startDate: string;
+  endDate: string;
+  status?: 'planned' | 'active' | 'completed';
+}
 
 export interface VallNotesView {
   id: string;
@@ -275,7 +310,7 @@ export interface VallNotesView {
   groupBy?: string;
   sortBy?: string;
   sortDirection?: 'asc' | 'desc';
-  filters?: Record<string, any>;
+  filters?: FilterGroup;
   visibleProperties?: string[];
 }
 
@@ -299,17 +334,15 @@ export interface VallNotesConfig {
   icon?: string;
   description?: string;
   defaultView?: 'list' | 'board' | 'table' | 'calendar' | 'explorer';
-  
+
   // Apenas para type: 'project'
   properties?: VallNotesProperty[];
   views?: VallNotesView[];
-  
-  // Apenas para type: 'space'
-  children?: {
-    projects: string[]; // paths dos projects filhos
-    folders: string[];  // paths das folders filhas
-  };
-  
+
+  // Agrupamento lateral (Plane-style)
+  modules?: VallNotesModule[];
+  cycles?: VallNotesCycle[];
+
   // Metadata
   createdAt?: string;
   updatedAt?: string;

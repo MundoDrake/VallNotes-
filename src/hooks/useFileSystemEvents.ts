@@ -2,17 +2,23 @@ import { useEffect, useCallback } from 'react';
 import { listen, UnlistenFn } from '@tauri-apps/api/event';
 import { invoke } from '@tauri-apps/api/core';
 import { useQueryClient } from '@tanstack/react-query';
-import type { Item } from '../types/item';
+import { queryKeys } from '../lib/queryClient';
+import { useWorkspaceStore } from '../stores/workspaceStore';
 
 // Tipos de eventos do backend
 interface AppEvent {
-  type: 'ItemUpdated' | 'ItemDeleted' | 'RefreshWorkspace' | 'BatchUpdate';
+  type: 'ItemUpdated' | 'ItemDeleted' | 'RefreshWorkspace' | 
+        'FileCreated' | 'FileDeleted' | 'FileModified' | 'BatchUpdate';
   payload: {
-    item?: Item;
+    item?: any;
     id?: string;
     path?: string;
+    workspaceId?: string;
     workspace_id?: string;
-    items?: Item[];
+    parentPath?: string;
+    fileName?: string;
+    fullPath?: string;
+    items?: any[];
     deleted_ids?: string[];
   };
 }
@@ -27,89 +33,148 @@ export function useFileSystemEvents() {
   const handleEvent = useCallback((event: AppEvent) => {
     console.log('[useFileSystemEvents] Evento recebido:', event.type, event.payload);
 
+    // Helper para obter workspaceId (pode vir como workspaceId ou workspace_id)
+    const getWorkspaceId = () => event.payload.workspaceId || event.payload.workspace_id;
+
     switch (event.type) {
-      case 'ItemUpdated': {
+      case 'ItemUpdated':
+      case 'FileModified': {
         const item = event.payload.item;
-        if (item) {
-          // Atualizar cache do item específico
-          queryClient.setQueryData(['item', item.id], item);
+        const workspaceId = getWorkspaceId();
+        
+        if (workspaceId) {
+          // Invalidar lista de arquivos do projeto
+          const parentPath = event.payload.parentPath || 
+                            (item?.parentId) || 
+                            '';
           
-          // Invalidar lista de items do parent
-          if (item.parentId) {
-            queryClient.invalidateQueries({ 
-              queryKey: ['items', item.parentId],
-              exact: false 
-            });
-          } else {
-            // Item na raiz
-            queryClient.invalidateQueries({ 
-              queryKey: ['items', null],
-              exact: false 
-            });
-          }
+          console.log(`[useFileSystemEvents] Invalidando queries para workspace ${workspaceId}, parentPath: ${parentPath}`);
           
-          // Invalidar workspace items
+          // Invalidar project-files (usado pelo ProjectTable/Kanban)
           queryClient.invalidateQueries({ 
-            queryKey: ['workspace-items', item.workspaceId],
+            queryKey: queryKeys.projectFiles(workspaceId, parentPath),
             exact: false 
+          });
+          
+          // Invalidar estrutura do workspace (usado pela sidebar)
+          queryClient.invalidateQueries({ 
+            queryKey: queryKeys.workspaceStructure(workspaceId),
+            exact: false 
+          });
+          
+          // Atualizar Zustand store (re-escanear estrutura)
+          const { scanWorkspace } = useWorkspaceStore.getState();
+          scanWorkspace(workspaceId).catch((err: Error) => {
+            console.error(`[useFileSystemEvents] Erro ao re-escanear workspace:`, err);
           });
         }
         break;
       }
 
-      case 'ItemDeleted': {
-        const { id } = event.payload;
-        if (id) {
-          // Remover do cache
-          queryClient.removeQueries({ queryKey: ['item', id] });
+      case 'FileCreated': {
+        const { workspaceId, parentPath, fileName } = event.payload;
+        
+        if (workspaceId) {
+          console.log(`[useFileSystemEvents] Arquivo criado: ${fileName} em ${parentPath || 'raiz'}`);
           
-          // Invalidar todas as queries de items
+          // Invalidar lista de arquivos
           queryClient.invalidateQueries({ 
-            queryKey: ['items'],
+            queryKey: queryKeys.projectFiles(workspaceId, parentPath || ''),
             exact: false 
+          });
+          
+          // Invalidar estrutura do workspace
+          queryClient.invalidateQueries({ 
+            queryKey: queryKeys.workspaceStructure(workspaceId),
+            exact: false 
+          });
+          
+          // Atualizar Zustand store
+          const { scanWorkspace } = useWorkspaceStore.getState();
+          scanWorkspace(workspaceId).catch((err: Error) => {
+            console.error(`[useFileSystemEvents] Erro ao re-escanear workspace:`, err);
+          });
+        }
+        break;
+      }
+
+      case 'ItemDeleted':
+      case 'FileDeleted': {
+        const { id, workspaceId } = event.payload;
+        const wsId = workspaceId || getWorkspaceId();
+        
+        if (wsId) {
+          console.log(`[useFileSystemEvents] Arquivo deletado: ${id}`);
+          
+          // Invalidar todas as queries de arquivos deste workspace
+          queryClient.invalidateQueries({ 
+            queryKey: queryKeys.projectFiles(wsId, ''),
+            exact: false 
+          });
+          
+          // Invalidar estrutura do workspace
+          queryClient.invalidateQueries({ 
+            queryKey: queryKeys.workspaceStructure(wsId),
+            exact: false 
+          });
+          
+          // Atualizar Zustand store
+          const { scanWorkspace } = useWorkspaceStore.getState();
+          scanWorkspace(wsId).catch((err: Error) => {
+            console.error(`[useFileSystemEvents] Erro ao re-escanear workspace:`, err);
           });
         }
         break;
       }
 
       case 'RefreshWorkspace': {
-        const { workspace_id } = event.payload;
-        if (workspace_id) {
+        const workspaceId = getWorkspaceId();
+        
+        if (workspaceId) {
+          console.log(`[useFileSystemEvents] Refresh completo do workspace: ${workspaceId}`);
+          
           // Invalidar tudo relacionado a este workspace
           queryClient.invalidateQueries({ 
-            queryKey: ['workspace-items', workspace_id],
+            queryKey: queryKeys.projectFiles(workspaceId, ''),
             exact: false 
           });
           queryClient.invalidateQueries({ 
-            queryKey: ['items'],
+            queryKey: queryKeys.workspaceStructure(workspaceId),
             exact: false 
+          });
+          
+          // Atualizar Zustand store
+          const { scanWorkspace } = useWorkspaceStore.getState();
+          scanWorkspace(workspaceId).catch((err: Error) => {
+            console.error(`[useFileSystemEvents] Erro ao re-escanear workspace:`, err);
           });
         }
         break;
       }
 
       case 'BatchUpdate': {
-        const { items, deleted_ids } = event.payload;
+        const { items, deleted_ids, workspace_id } = event.payload;
+        const workspaceId = workspace_id || getWorkspaceId();
         
-        // Atualizar items modificados
-        if (items && items.length > 0) {
-          items.forEach(item => {
-            queryClient.setQueryData(['item', item.id], item);
+        if (workspaceId) {
+          console.log(`[useFileSystemEvents] Batch update: ${items?.length || 0} items, ${deleted_ids?.length || 0} deletados`);
+          
+          // Invalidar todas as queries deste workspace
+          queryClient.invalidateQueries({ 
+            queryKey: queryKeys.projectFiles(workspaceId, ''),
+            exact: false 
+          });
+          queryClient.invalidateQueries({ 
+            queryKey: queryKeys.workspaceStructure(workspaceId),
+            exact: false 
+          });
+          
+          // Atualizar Zustand store
+          const { scanWorkspace } = useWorkspaceStore.getState();
+          scanWorkspace(workspaceId).catch((err: Error) => {
+            console.error(`[useFileSystemEvents] Erro ao re-escanear workspace:`, err);
           });
         }
-        
-        // Remover items deletados
-        if (deleted_ids && deleted_ids.length > 0) {
-          deleted_ids.forEach(id => {
-            queryClient.removeQueries({ queryKey: ['item', id] });
-          });
-        }
-        
-        // Invalidar todas as listas
-        queryClient.invalidateQueries({ 
-          queryKey: ['items'],
-          exact: false 
-        });
         break;
       }
 

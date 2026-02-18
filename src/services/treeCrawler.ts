@@ -1,6 +1,6 @@
 import { scanApi, itemApi } from "./api";
 import type { FileSystemNode, Workspace, Item } from "../types";
-import { createFileSystemNode } from "../types/workspace";
+import { createFileSystemNode, getRelativePath } from "../types/workspace";
 
 // Helper para determinar separador de caminho
 const getSeparator = (path: string) => path.includes("\\") ? "\\" : "/";
@@ -26,7 +26,6 @@ export async function scanWorkspace(workspace: Workspace): Promise<FileSystemNod
     const tree = buildTree(items, workspace);
 
     // console.timeEnd(timerLabel);
-    console.log(`[treeCrawler] Scan complete. Loaded ${items.length} items.`);
     return tree;
   } catch (error) {
     console.error("[treeCrawler] Scan error:", error);
@@ -37,20 +36,30 @@ export async function scanWorkspace(workspace: Workspace): Promise<FileSystemNod
 function buildTree(items: Item[], workspace: Workspace): FileSystemNode[] {
   const separator = getSeparator(workspace.path);
 
-  // Filter out hidden/system items (safety net for .folder-config.json etc.)
+  // Filter: apenas pastas (folders) na estrutura da sidebar
+  // Arquivos nao devem aparecer na arvore de navegacao
   const filteredItems = items.filter(i => {
     const title = i.title || '';
     if (title.startsWith('.')) return false; // Hidden files
+    if (i.type !== 'folder') return false; // Apenas pastas
     return true;
   });
 
   // Group children by parentId
+  // WORKAROUND: Backend está enviando "undefined" ou "null" como string em vez de null
   const childrenMap = new Map<string | null, Item[]>();
   filteredItems.forEach(i => {
-    const pid = i.parentId || null;
+    // Normaliza parentId: string "undefined", "null" ou vazia vira null
+    let pid: string | null = i.parentId;
+    if (pid === 'undefined' || pid === '' || pid === 'null' || pid === undefined) {
+      pid = null;
+    }
+
     if (!childrenMap.has(pid)) childrenMap.set(pid, []);
     childrenMap.get(pid)!.push(i);
   });
+
+
 
   // Validar se title existe e sanitizar
   const getFileName = (item: Item): string => {
@@ -86,17 +95,31 @@ function buildTree(items: Item[], workspace: Workspace): FileSystemNode[] {
       absolutePath = `${cleanParent}${separator}${name}`;
     }
 
+    // Cria o node usando o UUID do item como ID (não o path)
+    // Isso é crucial para que childrenMap.get(item.id) funcione corretamente
     const node = createFileSystemNode(
-      absolutePath,
+      item.id,  // UUID do backend
       name,
       item.type as 'folder' | 'file',
       workspace.id,
       workspace.path
     );
+    
+    // Sobrescreve o path e relativePath para serem os caminhos reais
+    node.path = absolutePath;
+    node.relativePath = (item.properties as any)?._relativePath || getRelativePath(absolutePath, workspace.path);
 
-    // Copy _hasFolderConfig from item properties to node
-    if ((item.properties as any)?._hasFolderConfig) {
-      (node as any)._hasFolderConfig = true;
+    // Set folderType from item properties (semantic type system)
+    if (item.type === 'folder') {
+      const folderTypeFromProps = (item.properties as any)?._folderType;
+      if (folderTypeFromProps && ['folder', 'project'].includes(folderTypeFromProps)) {
+        node.folderType = folderTypeFromProps;
+      } else if ((item.properties as any)?._hasFolderConfig) {
+        // Fallback: if has config but no type, assume 'project' (backward compat)
+        node.folderType = 'project';
+      } else {
+        node.folderType = 'folder';
+      }
     }
 
     // Recursively add children if folder
@@ -110,7 +133,7 @@ function buildTree(items: Item[], workspace: Workspace): FileSystemNode[] {
     // Add metadata for file (extracted from DB item properties)
     if (item.type === 'file') {
       node.noteMeta = {
-        title: item.title || name.replace('.json', ''),
+        title: item.title || name.replace('.json', '').replace('.md', ''),
         updatedAt: item.updatedAt ? new Date(item.updatedAt).toISOString() : new Date().toISOString(),
         blockCount: 0 // TODO: Add column for block_count in items table or extract from content
       };

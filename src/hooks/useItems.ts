@@ -5,6 +5,7 @@
 
 import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query';
 import { itemApi, migrationApi } from '../services/api';
+import { useItemsStore } from '../stores/itemsStore';
 import type { Item, ItemId, ItemFilters, ItemPropertyUpdate } from '../types';
 
 // ============================================
@@ -27,7 +28,7 @@ export function useItems(filters: ItemFilters = {}) {
   return useQuery({
     queryKey: itemsKeys.list(filters),
     queryFn: () => itemApi.getItems(filters),
-    staleTime: 30 * 1000,
+    staleTime: 0, // Sem stale time para dados de lista - garante atualização imediata
     gcTime: 5 * 60 * 1000,
   });
 }
@@ -45,7 +46,7 @@ export function useItemsByParent(parentId: ItemId | null) {
   return useQuery({
     queryKey: itemsKeys.byParent(parentId),
     queryFn: () => itemApi.getItemsByParent(parentId),
-    staleTime: 30 * 1000,
+    staleTime: 0, // Sem stale time para garantir atualização imediata
   });
 }
 
@@ -54,7 +55,7 @@ export function useWorkspaceItems(workspaceId: string) {
     queryKey: itemsKeys.byWorkspace(workspaceId),
     queryFn: () => itemApi.getWorkspaceItems(workspaceId),
     enabled: !!workspaceId,
-    staleTime: 30 * 1000,
+    staleTime: 0, // Sem stale time para garantir atualização imediata
   });
 }
 
@@ -64,17 +65,27 @@ export function useWorkspaceItems(workspaceId: string) {
 
 export function useCreateItem() {
   const queryClient = useQueryClient();
+  const addItemToStore = useItemsStore((state) => state.addItem);
 
   return useMutation({
     mutationFn: itemApi.createItem,
     
     onMutate: async (newItem) => {
-      await queryClient.cancelQueries({ queryKey: itemsKeys.all });
+      // Cancelar TODAS as queries de items, não só a base
+      await queryClient.cancelQueries({ 
+        predicate: (query) => {
+          const key = query.queryKey;
+          return Array.isArray(key) && key[0] === 'items';
+        }
+      });
 
-      const previousItems = queryClient.getQueryData<Item[]>(itemsKeys.list());
-      const previousByParent = newItem.parentId 
-        ? queryClient.getQueryData<Item[]>(itemsKeys.byParent(newItem.parentId))
-        : undefined;
+      // Snapshot de todas as queries relevantes para rollback
+      const previousQueries = queryClient.getQueriesData<Item[]>({
+        predicate: (query) => {
+          const key = query.queryKey;
+          return Array.isArray(key) && key[0] === 'items';
+        }
+      });
 
       const tempItem: Item = {
         id: `temp-${Date.now()}`,
@@ -90,25 +101,75 @@ export function useCreateItem() {
         updatedAt: Date.now(),
       };
 
-      queryClient.setQueryData<Item[]>(itemsKeys.list(), (old = []) => [...old, tempItem]);
+      // Atualizar TODAS as queries de lista relevantes (incluindo as com filtros)
+      queryClient.setQueriesData<Item[]>(
+        { 
+          predicate: (query) => {
+            const key = query.queryKey;
+            if (!Array.isArray(key) || key[0] !== 'items') return false;
+            
+            // Atualizar todas as queries de lista
+            if (key[1] === 'list') return true;
+            
+            // Atualizar query byParent se aplicável
+            if (key[1] === 'byParent' && key[2] === newItem.parentId) return true;
+            
+            return false;
+          }
+        },
+        (old = []) => [...old, tempItem]
+      );
 
-      if (newItem.parentId) {
-        queryClient.setQueryData<Item[]>(itemsKeys.byParent(newItem.parentId), (old = []) => [...old, tempItem]);
-      }
-
-      return { previousItems, previousByParent, tempId: tempItem.id };
+      return { previousQueries, tempId: tempItem.id };
     },
 
-    onError: (err, newItem, context) => {
+    onSuccess: (createdItem, _variables, context) => {
+      // 1. Sincronizar com itemsStore
+      addItemToStore(createdItem);
+      
+      // 2. Substituir item temporário pelo item real em todas as queries
+      if (context?.tempId) {
+        queryClient.setQueriesData<Item[]>(
+          { 
+            predicate: (query) => {
+              const key = query.queryKey;
+              return Array.isArray(key) && key[0] === 'items';
+            }
+          },
+          (old = []) => old.map(item => 
+            item.id === context.tempId ? createdItem : item
+          )
+        );
+      }
+    },
+
+    onError: (err, _variables, context) => {
       console.error('Failed to create item:', err);
-      if (context?.previousItems) queryClient.setQueryData(itemsKeys.list(), context.previousItems);
-      if (context?.previousByParent && newItem.parentId) {
-        queryClient.setQueryData(itemsKeys.byParent(newItem.parentId), context.previousByParent);
+      // Rollback: restaurar todas as queries ao estado anterior
+      if (context?.previousQueries) {
+        context.previousQueries.forEach(([queryKey, data]) => {
+          queryClient.setQueryData(queryKey, data);
+        });
       }
     },
 
-    onSettled: () => {
-      queryClient.invalidateQueries({ queryKey: itemsKeys.all });
+    onSettled: (_data, _error, variables) => {
+      // Invalidar TODAS as queries de items usando predicate
+      queryClient.invalidateQueries({ 
+        predicate: (query) => {
+          const key = query.queryKey;
+          return Array.isArray(key) && key[0] === 'items';
+        }
+      });
+      
+      // Também invalidar queries específicas para garantir
+      queryClient.invalidateQueries({ queryKey: itemsKeys.list() });
+      if (variables.workspaceId) {
+        queryClient.invalidateQueries({ queryKey: itemsKeys.byWorkspace(variables.workspaceId) });
+      }
+      if (variables.parentId) {
+        queryClient.invalidateQueries({ queryKey: itemsKeys.byParent(variables.parentId) });
+      }
     },
   });
 }
@@ -119,50 +180,64 @@ export function useCreateItem() {
 
 export function useUpdateItem() {
   const queryClient = useQueryClient();
+  const updateItemInStore = useItemsStore((state) => state.updateItem);
 
   return useMutation({
     mutationFn: ({ itemId, updates }: { itemId: ItemId; updates: ItemPropertyUpdate }) =>
       itemApi.updateItemProperties(itemId, updates),
 
     onMutate: async ({ itemId, updates }) => {
-      await queryClient.cancelQueries({ queryKey: itemsKeys.all });
-
-      const previousItem = queryClient.getQueryData<Item>(itemsKeys.detail(itemId));
-      const previousItems = queryClient.getQueryData<Item[]>(itemsKeys.list());
-      const previousByParent = previousItem?.parentId
-        ? queryClient.getQueryData<Item[]>(itemsKeys.byParent(previousItem.parentId))
-        : undefined;
-
-      queryClient.setQueryData<Item>(itemsKeys.detail(itemId), (old) => {
-        if (!old) return old;
-        return { ...old, ...updates, updatedAt: Date.now() };
+      await queryClient.cancelQueries({ 
+        predicate: (query) => {
+          const key = query.queryKey;
+          return Array.isArray(key) && key[0] === 'items';
+        }
       });
 
-      queryClient.setQueryData<Item[]>(itemsKeys.list(), (old = []) =>
-        old.map((item) => item.id === itemId ? { ...item, ...updates, updatedAt: Date.now() } : item)
+      const previousQueries = queryClient.getQueriesData<Item[]>({
+        predicate: (query) => {
+          const key = query.queryKey;
+          return Array.isArray(key) && key[0] === 'items';
+        }
+      });
+
+      queryClient.setQueriesData<Item[]>(
+        { 
+          predicate: (query) => {
+            const key = query.queryKey;
+            return Array.isArray(key) && key[0] === 'items';
+          }
+        },
+        (old = []) => old.map((item) => 
+          item.id === itemId ? { ...item, ...updates, updatedAt: Date.now() } : item
+        )
       );
 
-      if (previousItem?.parentId) {
-        queryClient.setQueryData<Item[]>(itemsKeys.byParent(previousItem.parentId), (old = []) =>
-          old.map((item) => item.id === itemId ? { ...item, ...updates, updatedAt: Date.now() } : item)
-        );
-      }
-
-      return { previousItem, previousItems, previousByParent };
+      return { previousQueries, itemId };
     },
 
-    onError: (err, { itemId }, context) => {
+    onSuccess: (_data, { itemId, updates }) => {
+      // Sincronizar com itemsStore
+      updateItemInStore(itemId, updates);
+    },
+
+    onError: (err, _variables, context) => {
       console.error('Failed to update item:', err);
-      if (context?.previousItem) queryClient.setQueryData(itemsKeys.detail(itemId), context.previousItem);
-      if (context?.previousItems) queryClient.setQueryData(itemsKeys.list(), context.previousItems);
-      if (context?.previousByParent && context.previousItem?.parentId) {
-        queryClient.setQueryData(itemsKeys.byParent(context.previousItem.parentId), context.previousByParent);
+      if (context?.previousQueries) {
+        context.previousQueries.forEach(([queryKey, data]) => {
+          queryClient.setQueryData(queryKey, data);
+        });
       }
     },
 
-    onSettled: (_data, _error, { itemId }) => {
-      queryClient.invalidateQueries({ queryKey: itemsKeys.detail(itemId) });
-      queryClient.invalidateQueries({ queryKey: itemsKeys.list() });
+    onSettled: () => {
+      // Invalidar TODAS as queries de items
+      queryClient.invalidateQueries({ 
+        predicate: (query) => {
+          const key = query.queryKey;
+          return Array.isArray(key) && key[0] === 'items';
+        }
+      });
     },
   });
 }
@@ -173,46 +248,61 @@ export function useUpdateItem() {
 
 export function useDeleteItem() {
   const queryClient = useQueryClient();
+  const removeItemFromStore = useItemsStore((state) => state.removeItem);
 
   return useMutation({
     mutationFn: itemApi.deleteItem,
 
     onMutate: async (itemId) => {
-      await queryClient.cancelQueries({ queryKey: itemsKeys.all });
+      await queryClient.cancelQueries({ 
+        predicate: (query) => {
+          const key = query.queryKey;
+          return Array.isArray(key) && key[0] === 'items';
+        }
+      });
 
-      const previousItems = queryClient.getQueryData<Item[]>(itemsKeys.list());
-      const previousItem = queryClient.getQueryData<Item>(itemsKeys.detail(itemId));
-      const previousByParent = previousItem?.parentId
-        ? queryClient.getQueryData<Item[]>(itemsKeys.byParent(previousItem.parentId))
-        : undefined;
+      const previousQueries = queryClient.getQueriesData<Item[]>({
+        predicate: (query) => {
+          const key = query.queryKey;
+          return Array.isArray(key) && key[0] === 'items';
+        }
+      });
 
-      queryClient.setQueryData<Item[]>(itemsKeys.list(), (old = []) =>
-        old.filter((item) => item.id !== itemId)
+      queryClient.setQueriesData<Item[]>(
+        { 
+          predicate: (query) => {
+            const key = query.queryKey;
+            return Array.isArray(key) && key[0] === 'items';
+          }
+        },
+        (old = []) => old.filter((item) => item.id !== itemId)
       );
 
-      if (previousItem?.parentId) {
-        queryClient.setQueryData<Item[]>(itemsKeys.byParent(previousItem.parentId), (old = []) =>
-          old.filter((item) => item.id !== itemId)
-        );
-      }
-
-      queryClient.setQueryData<Item>(itemsKeys.detail(itemId), undefined);
-
-      return { previousItems, previousItem, previousByParent };
+      return { previousQueries, itemId };
     },
 
-    onError: (err, itemId, context) => {
+    onSuccess: (_data, itemId) => {
+      // Sincronizar com itemsStore
+      removeItemFromStore(itemId);
+    },
+
+    onError: (err, _variables, context) => {
       console.error('Failed to delete item:', err);
-      if (context?.previousItems) queryClient.setQueryData(itemsKeys.list(), context.previousItems);
-      if (context?.previousItem) queryClient.setQueryData(itemsKeys.detail(itemId), context.previousItem);
-      if (context?.previousByParent && context.previousItem?.parentId) {
-        queryClient.setQueryData(itemsKeys.byParent(context.previousItem.parentId), context.previousByParent);
+      if (context?.previousQueries) {
+        context.previousQueries.forEach(([queryKey, data]) => {
+          queryClient.setQueryData(queryKey, data);
+        });
       }
     },
 
-    onSettled: (_data, _error, itemId) => {
-      queryClient.invalidateQueries({ queryKey: itemsKeys.all });
-      queryClient.removeQueries({ queryKey: itemsKeys.detail(itemId) });
+    onSettled: () => {
+      // Invalidar TODAS as queries de items
+      queryClient.invalidateQueries({ 
+        predicate: (query) => {
+          const key = query.queryKey;
+          return Array.isArray(key) && key[0] === 'items';
+        }
+      });
     },
   });
 }
@@ -223,61 +313,64 @@ export function useDeleteItem() {
 
 export function useMoveItem() {
   const queryClient = useQueryClient();
+  const moveItemInStore = useItemsStore((state) => state.moveItem);
 
   return useMutation({
     mutationFn: ({ itemId, newParentId }: { itemId: ItemId; newParentId: ItemId | null }) =>
       itemApi.moveItem(itemId, newParentId),
 
     onMutate: async ({ itemId, newParentId }) => {
-      await queryClient.cancelQueries({ queryKey: itemsKeys.all });
-
-      const previousItem = queryClient.getQueryData<Item>(itemsKeys.detail(itemId));
-      const previousItems = queryClient.getQueryData<Item[]>(itemsKeys.list());
-      const oldParentId = previousItem?.parentId;
-      const previousByOldParent = oldParentId
-        ? queryClient.getQueryData<Item[]>(itemsKeys.byParent(oldParentId))
-        : undefined;
-      const previousByNewParent = newParentId
-        ? queryClient.getQueryData<Item[]>(itemsKeys.byParent(newParentId))
-        : undefined;
-
-      queryClient.setQueryData<Item>(itemsKeys.detail(itemId), (old) => {
-        if (!old) return old;
-        return { ...old, parentId: newParentId, updatedAt: Date.now() };
+      await queryClient.cancelQueries({ 
+        predicate: (query) => {
+          const key = query.queryKey;
+          return Array.isArray(key) && key[0] === 'items';
+        }
       });
 
-      queryClient.setQueryData<Item[]>(itemsKeys.list(), (old = []) =>
-        old.map((item) => item.id === itemId ? { ...item, parentId: newParentId, updatedAt: Date.now() } : item)
+      const previousQueries = queryClient.getQueriesData<Item[]>({
+        predicate: (query) => {
+          const key = query.queryKey;
+          return Array.isArray(key) && key[0] === 'items';
+        }
+      });
+
+      queryClient.setQueriesData<Item[]>(
+        { 
+          predicate: (query) => {
+            const key = query.queryKey;
+            return Array.isArray(key) && key[0] === 'items';
+          }
+        },
+        (old = []) => old.map((item) => 
+          item.id === itemId ? { ...item, parentId: newParentId, updatedAt: Date.now() } : item
+        )
       );
 
-      if (oldParentId) {
-        queryClient.setQueryData<Item[]>(itemsKeys.byParent(oldParentId), (old = []) =>
-          old.filter((item) => item.id !== itemId)
-        );
-      }
-
-      if (newParentId && previousItem) {
-        queryClient.setQueryData<Item[]>(itemsKeys.byParent(newParentId), (old = []) => [
-          ...old,
-          { ...previousItem, parentId: newParentId, updatedAt: Date.now() }
-        ]);
-      }
-
-      return { previousItem, previousItems, previousByOldParent, previousByNewParent, oldParentId };
+      return { previousQueries, itemId, newParentId };
     },
 
-    onError: (err, { itemId }, context) => {
+    onSuccess: (_data, { itemId, newParentId }) => {
+      // Sincronizar com itemsStore
+      moveItemInStore(itemId, newParentId);
+    },
+
+    onError: (err, _variables, context) => {
       console.error('Failed to move item:', err);
-      if (context?.previousItem) queryClient.setQueryData(itemsKeys.detail(itemId), context.previousItem);
-      if (context?.previousItems) queryClient.setQueryData(itemsKeys.list(), context.previousItems);
-      if (context?.previousByOldParent && context.oldParentId) {
-        queryClient.setQueryData(itemsKeys.byParent(context.oldParentId), context.previousByOldParent);
+      if (context?.previousQueries) {
+        context.previousQueries.forEach(([queryKey, data]) => {
+          queryClient.setQueryData(queryKey, data);
+        });
       }
     },
 
-    onSettled: (_data, _error, { newParentId }) => {
-      queryClient.invalidateQueries({ queryKey: itemsKeys.all });
-      if (newParentId) queryClient.invalidateQueries({ queryKey: itemsKeys.byParent(newParentId) });
+    onSettled: () => {
+      // Invalidar TODAS as queries de items
+      queryClient.invalidateQueries({ 
+        predicate: (query) => {
+          const key = query.queryKey;
+          return Array.isArray(key) && key[0] === 'items';
+        }
+      });
     },
   });
 }
@@ -288,6 +381,7 @@ export function useMoveItem() {
 
 export function useBatchUpdate() {
   const queryClient = useQueryClient();
+  const updateItemInStore = useItemsStore((state) => state.updateItem);
 
   return useMutation({
     mutationFn: async ({ itemIds, updates }: { itemIds: ItemId[]; updates: ItemPropertyUpdate }) => {
@@ -297,23 +391,59 @@ export function useBatchUpdate() {
     },
 
     onMutate: async ({ itemIds, updates }) => {
-      await queryClient.cancelQueries({ queryKey: itemsKeys.all });
-      const previousItems = queryClient.getQueryData<Item[]>(itemsKeys.list());
+      await queryClient.cancelQueries({ 
+        predicate: (query) => {
+          const key = query.queryKey;
+          return Array.isArray(key) && key[0] === 'items';
+        }
+      });
 
-      queryClient.setQueryData<Item[]>(itemsKeys.list(), (old = []) =>
-        old.map((item) => itemIds.includes(item.id) ? { ...item, ...updates, updatedAt: Date.now() } : item)
+      const previousQueries = queryClient.getQueriesData<Item[]>({
+        predicate: (query) => {
+          const key = query.queryKey;
+          return Array.isArray(key) && key[0] === 'items';
+        }
+      });
+
+      queryClient.setQueriesData<Item[]>(
+        { 
+          predicate: (query) => {
+            const key = query.queryKey;
+            return Array.isArray(key) && key[0] === 'items';
+          }
+        },
+        (old = []) => old.map((item) => 
+          itemIds.includes(item.id) ? { ...item, ...updates, updatedAt: Date.now() } : item
+        )
       );
 
-      return { previousItems };
+      return { previousQueries, itemIds, updates };
+    },
+
+    onSuccess: (_data, { itemIds, updates }) => {
+      // Sincronizar com itemsStore
+      itemIds.forEach(itemId => {
+        updateItemInStore(itemId, updates);
+      });
     },
 
     onError: (err, _variables, context) => {
       console.error('Failed batch update:', err);
-      if (context?.previousItems) queryClient.setQueryData(itemsKeys.list(), context.previousItems);
+      if (context?.previousQueries) {
+        context.previousQueries.forEach(([queryKey, data]) => {
+          queryClient.setQueryData(queryKey, data);
+        });
+      }
     },
 
     onSettled: () => {
-      queryClient.invalidateQueries({ queryKey: itemsKeys.all });
+      // Invalidar TODAS as queries de items
+      queryClient.invalidateQueries({ 
+        predicate: (query) => {
+          const key = query.queryKey;
+          return Array.isArray(key) && key[0] === 'items';
+        }
+      });
     },
   });
 }
@@ -324,6 +454,7 @@ export function useBatchUpdate() {
 
 export function useBatchDelete() {
   const queryClient = useQueryClient();
+  const removeItemFromStore = useItemsStore((state) => state.removeItem);
 
   return useMutation({
     mutationFn: async (itemIds: ItemId[]) => {
@@ -333,23 +464,57 @@ export function useBatchDelete() {
     },
 
     onMutate: async (itemIds) => {
-      await queryClient.cancelQueries({ queryKey: itemsKeys.all });
-      const previousItems = queryClient.getQueryData<Item[]>(itemsKeys.list());
+      await queryClient.cancelQueries({ 
+        predicate: (query) => {
+          const key = query.queryKey;
+          return Array.isArray(key) && key[0] === 'items';
+        }
+      });
 
-      queryClient.setQueryData<Item[]>(itemsKeys.list(), (old = []) =>
-        old.filter((item) => !itemIds.includes(item.id))
+      const previousQueries = queryClient.getQueriesData<Item[]>({
+        predicate: (query) => {
+          const key = query.queryKey;
+          return Array.isArray(key) && key[0] === 'items';
+        }
+      });
+
+      queryClient.setQueriesData<Item[]>(
+        { 
+          predicate: (query) => {
+            const key = query.queryKey;
+            return Array.isArray(key) && key[0] === 'items';
+          }
+        },
+        (old = []) => old.filter((item) => !itemIds.includes(item.id))
       );
 
-      return { previousItems };
+      return { previousQueries, itemIds };
+    },
+
+    onSuccess: (_data, itemIds) => {
+      // Sincronizar com itemsStore
+      itemIds.forEach(itemId => {
+        removeItemFromStore(itemId);
+      });
     },
 
     onError: (err, _variables, context) => {
       console.error('Failed batch delete:', err);
-      if (context?.previousItems) queryClient.setQueryData(itemsKeys.list(), context.previousItems);
+      if (context?.previousQueries) {
+        context.previousQueries.forEach(([queryKey, data]) => {
+          queryClient.setQueryData(queryKey, data);
+        });
+      }
     },
 
     onSettled: () => {
-      queryClient.invalidateQueries({ queryKey: itemsKeys.all });
+      // Invalidar TODAS as queries de items
+      queryClient.invalidateQueries({ 
+        predicate: (query) => {
+          const key = query.queryKey;
+          return Array.isArray(key) && key[0] === 'items';
+        }
+      });
     },
   });
 }

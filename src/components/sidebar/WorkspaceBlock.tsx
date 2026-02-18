@@ -1,8 +1,10 @@
 import { useState, useCallback, useRef } from "react";
-import { ChevronDown, ChevronRight, Folder, MoreVertical, FolderPlus, FileText, Trash2, Edit3 } from "lucide-react";
+import { NavArrowDown, NavArrowRight, Folder, MoreVert, FolderPlus, Box, Trash, EditPencil } from "iconoir-react";
 import { useWorkspaceStore } from "../../stores/workspaceStore";
 import { useClickOutside } from "../../hooks";
 import type { Workspace } from "../../types";
+import { createDefaultVallNotesConfig, writeVallNotesConfig } from "../../services/vallnotes";
+import { createFolder } from "../../services/workspaceFs";
 import { FileSystemItem } from "./FileSystemItem";
 
 interface WorkspaceBlockProps {
@@ -15,77 +17,99 @@ const EMPTY_ARRAY: any[] = [];
 const useWorkspaceStructure = (workspaceId: string) =>
   useWorkspaceStore(useCallback(state => state.workspaceStructures[workspaceId] || EMPTY_ARRAY, [workspaceId]));
 
+// Seletor para verificar se o workspace está expandido
+const useIsWorkspaceExpanded = (workspaceId: string) =>
+  useWorkspaceStore(useCallback(state => state.expandedFolders.has(`workspace:${workspaceId}`), [workspaceId]));
+
 export function WorkspaceBlock({ workspace, isLoading }: WorkspaceBlockProps) {
+  // Chave única para este workspace
+  const workspaceExpandedKey = `workspace:${workspace.id}`;
+  
   // Store actions - estabilizados
-  const createFolder = useWorkspaceStore(useCallback(state => state.createFolder, []));
-  const createNote = useWorkspaceStore(useCallback(state => state.createNote, []));
+  const createFolderWithRename = useWorkspaceStore(useCallback(state => state.createFolderWithRename, []));
   const renameWorkspace = useWorkspaceStore(useCallback(state => state.renameWorkspace, []));
   const removeWorkspace = useWorkspaceStore(useCallback(state => state.removeWorkspace, []));
+  const scanWorkspace = useWorkspaceStore(useCallback(state => state.scanWorkspace, []));
+  const toggleFolder = useWorkspaceStore(useCallback(state => state.toggleFolder, []));
+  const expandFolder = useWorkspaceStore(useCallback(state => state.expandFolder, []));
 
   // Estrutura com seletor específico
   const structure = useWorkspaceStructure(workspace.id);
 
-  // Local state
-  const [isExpanded, setIsExpanded] = useState(true);
+  // Usar store para estado de expansão (consistência com FileSystemItem)
+  const isExpanded = useIsWorkspaceExpanded(workspace.id);
   const [showMenu, setShowMenu] = useState(false);
   const [isCreatingFolder, setIsCreatingFolder] = useState(false);
-  const [isCreatingNote, setIsCreatingNote] = useState(false);
+  const [isCreatingProject, setIsCreatingProject] = useState(false);
   const [isRenaming, setIsRenaming] = useState(false);
   const [newName, setNewName] = useState(workspace.name);
 
   // Refs
   const menuRef = useRef<HTMLDivElement>(null);
-  const isEnterPressed = useRef(false); // Flag para evitar duplo submit no rename
+  const isEnterPressed = useRef(false);
 
   // Hook para fechar menu ao clicar fora
   useClickOutside(menuRef, () => setShowMenu(false), showMenu);
 
-  // Handler: Toggle expand/collapse
+  // Handler: Toggle expand/collapse usando a store
   const handleToggle = () => {
-    setIsExpanded(!isExpanded);
+    toggleFolder(workspaceExpandedKey);
+    // Força rescan ao expandir para garantir dados atualizados
+    if (!isExpanded) {
+      scanWorkspace(workspace.id);
+    }
   };
 
   // Handler: Criar pasta
   const handleCreateFolder = async () => {
-    const folderName = prompt("Nome da nova pasta:");
-    if (folderName && folderName.trim()) {
-      setIsCreatingFolder(true);
-      try {
-        await createFolder(workspace.id, null, folderName.trim());
-        if (!isExpanded) setIsExpanded(true);
-      } catch (error) {
-        alert(`Erro ao criar pasta: ${error instanceof Error ? error.message : "Erro desconhecido"}`);
-      } finally {
-        setIsCreatingFolder(false);
-      }
+    setIsCreatingFolder(true);
+    try {
+      await createFolderWithRename(workspace.id, null);
+      if (!isExpanded) expandFolder(workspaceExpandedKey);
+    } catch (error) {
+      alert(`Erro ao criar pasta: ${error instanceof Error ? error.message : "Erro desconhecido"}`);
+    } finally {
+      setIsCreatingFolder(false);
     }
     setShowMenu(false);
   };
 
-  // Handler: Criar nota (rápido, sem popup)
-  const handleCreateNote = async () => {
-    setIsCreatingNote(true);
+  // Handler: Criar project na raiz
+  const handleCreateProject = async () => {
+    setIsCreatingProject(true);
     try {
-      // Cria nota com título padrão
-      const title = "Nova Nota";
-      const relativePath = await createNote(workspace.id, null, title);
+      const baseName = "Novo Project";
+      let counter = 0;
+      let projectName = baseName;
 
-      // Seleciona a nota imediatamente
-      const { selectFile } = useWorkspaceStore.getState();
-      selectFile(workspace.id, relativePath);
+      const { exists } = await import('@tauri-apps/plugin-fs');
+      const { join } = await import('@tauri-apps/api/path');
+
+      while (await exists(await join(workspace.path, projectName))) {
+        counter++;
+        projectName = `${baseName} (${counter})`;
+      }
+
+      const newProjectPath = await createFolder(workspace, null, projectName);
+      
+      // Cria config de project automaticamente
+      const config = createDefaultVallNotesConfig('project', projectName);
+      await writeVallNotesConfig(newProjectPath, config);
+
+      await scanWorkspace(workspace.id);
+      if (!isExpanded) expandFolder(workspaceExpandedKey);
     } catch (error) {
-      alert(`Erro ao criar nota: ${error instanceof Error ? error.message : "Erro desconhecido"}`);
+      alert(`Erro ao criar project: ${error instanceof Error ? error.message : "Erro desconhecido"}`);
     } finally {
-      setIsCreatingNote(false);
+      setIsCreatingProject(false);
     }
     setShowMenu(false);
   };
 
   // Handler: Renomear workspace
   const handleRename = async (fromBlur: boolean = false) => {
-    // Se veio do onBlur e Enter foi pressionado, ignora (Enter já cuidou do submit)
     if (fromBlur && isEnterPressed.current) {
-      isEnterPressed.current = false; // Reseta flag
+      isEnterPressed.current = false;
       return;
     }
     
@@ -126,13 +150,13 @@ export function WorkspaceBlock({ workspace, isLoading }: WorkspaceBlockProps) {
                      rounded transition-colors"
         >
           {isExpanded ? (
-            <ChevronDown className="w-3.5 h-3.5" />
+            <NavArrowDown className="w-3.5 h-3.5" />
           ) : (
-            <ChevronRight className="w-3.5 h-3.5" />
+            <NavArrowRight className="w-3.5 h-3.5" />
           )}
         </button>
 
-        {/* Ícone de pasta - Grande como solicitado */}
+        {/* Ícone de pasta */}
         <Folder className="w-5 h-5 text-yellow-500 flex-shrink-0" />
 
         {/* Nome do workspace */}
@@ -184,7 +208,7 @@ export function WorkspaceBlock({ workspace, isLoading }: WorkspaceBlockProps) {
             aria-label="Opções do workspace"
             title="Opções"
           >
-            <MoreVertical className="w-3 h-3" />
+            <MoreVert className="w-3 h-3" />
           </button>
 
           {/* Dropdown menu */}
@@ -194,52 +218,52 @@ export function WorkspaceBlock({ workspace, isLoading }: WorkspaceBlockProps) {
               className="absolute right-0 top-full mt-0.5 w-40 bg-white dark:bg-gray-800 
                         rounded shadow-lg border border-gray-100 dark:border-gray-700 
                         py-0.5 z-20 text-xs">
-                <button
-                  onClick={handleCreateNote}
-                  disabled={isCreatingNote}
-                  className="w-full flex items-center gap-2 px-2.5 py-1.5 text-gray-700 
-                           dark:text-gray-300 hover:bg-gray-50 dark:hover:bg-gray-700
-                           disabled:opacity-50"
-                >
-                  <FileText className="w-3.5 h-3.5" />
-                  {isCreatingNote ? "Criando..." : "Nova Nota"}
-                </button>
-                <button
-                  onClick={handleCreateFolder}
-                  disabled={isCreatingFolder}
-                  className="w-full flex items-center gap-2 px-2.5 py-1.5 text-gray-700 
-                           dark:text-gray-300 hover:bg-gray-50 dark:hover:bg-gray-700
-                           disabled:opacity-50"
-                >
-                  <FolderPlus className="w-3.5 h-3.5" />
-                  {isCreatingFolder ? "Criando..." : "Nova Pasta"}
-                </button>
-                <div className="border-t border-gray-100 dark:border-gray-700 my-0.5"></div>
-                <button
-                  onClick={() => {
-                    setIsRenaming(true);
-                    setShowMenu(false);
-                  }}
-                  className="w-full flex items-center gap-2 px-2.5 py-1.5 text-gray-700 
-                           dark:text-gray-300 hover:bg-gray-50 dark:hover:bg-gray-700"
-                >
-                  <Edit3 className="w-3.5 h-3.5" />
-                  Renomear
-                </button>
-                <button
-                  onClick={handleDelete}
-                  className="w-full flex items-center gap-2 px-2.5 py-1.5 text-red-600 
-                           dark:text-red-400 hover:bg-red-50 dark:hover:bg-red-900/20"
-                >
-                  <Trash2 className="w-3.5 h-3.5" />
-                  Remover
-                </button>
+              <button
+                onClick={handleCreateFolder}
+                disabled={isCreatingFolder}
+                className="w-full flex items-center gap-2 px-2.5 py-1.5 text-gray-700 
+                         dark:text-gray-300 hover:bg-gray-50 dark:hover:bg-gray-700
+                         disabled:opacity-50"
+              >
+                <FolderPlus className="w-3.5 h-3.5" />
+                {isCreatingFolder ? "Criando..." : "Nova Pasta"}
+              </button>
+              <button
+                onClick={handleCreateProject}
+                disabled={isCreatingProject}
+                className="w-full flex items-center gap-2 px-2.5 py-1.5 text-purple-600 
+                         dark:text-purple-400 hover:bg-purple-50 dark:hover:bg-purple-900/20
+                         disabled:opacity-50"
+              >
+                <Box className="w-3.5 h-3.5" />
+                {isCreatingProject ? "Criando..." : "Novo Project"}
+              </button>
+              <div className="border-t border-gray-100 dark:border-gray-700 my-0.5"></div>
+              <button
+                onClick={() => {
+                  setIsRenaming(true);
+                  setShowMenu(false);
+                }}
+                className="w-full flex items-center gap-2 px-2.5 py-1.5 text-gray-700 
+                         dark:text-gray-300 hover:bg-gray-50 dark:hover:bg-gray-700"
+              >
+                <EditPencil className="w-3.5 h-3.5" />
+                Renomear
+              </button>
+              <button
+                onClick={handleDelete}
+                className="w-full flex items-center gap-2 px-2.5 py-1.5 text-red-600 
+                         dark:text-red-400 hover:bg-red-50 dark:hover:bg-red-900/20"
+              >
+                <Trash className="w-3.5 h-3.5" />
+                Remover
+              </button>
             </div>
           )}
         </div>
       </div>
 
-      {/* Conteúdo do workspace */}
+      {/* Conteúdo do workspace - só mostra folders */}
       {isExpanded && (
         <div className="pl-2">
           {structure.length === 0 ? (
@@ -252,7 +276,6 @@ export function WorkspaceBlock({ workspace, isLoading }: WorkspaceBlockProps) {
                 key={node.path}
                 node={node}
                 level={0}
-                folderConfigs={undefined}
               />
             ))
           )}

@@ -199,16 +199,18 @@ export function ExampleFullSprint5() {
         }}
       />
 
-      {/* Item Detail with Relations */}
+      {/* Item Detail */}
       {selectedItemId && (
         <ItemDetail
           itemId={selectedItemId}
           isOpen={!!selectedItemId}
           onClose={() => setSelectedItemId(null)}
-        >
-          {/* ItemRelations would be rendered inside ItemDetail */}
-          <ItemRelations itemId={selectedItemId} />
-        </ItemDetail>
+        />
+      )}
+      
+      {/* Item Relations */}
+      {selectedItemId && (
+        <ItemRelations itemId={selectedItemId} />
       )}
     </div>
   );

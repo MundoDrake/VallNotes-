@@ -80,6 +80,23 @@ export function invalidateContentQueries(itemId?: string) {
 }
 
 // ============================================
+// Project Files Cache Invalidation Helpers
+// ============================================
+
+export function invalidateProjectFiles(workspaceId: string, parentPath: string) {
+  return queryClient.invalidateQueries({
+    queryKey: queryKeys.projectFiles(workspaceId, parentPath),
+  });
+}
+
+export function invalidateAllProjectFiles() {
+  return queryClient.invalidateQueries({
+    queryKey: ['project-files'],
+    exact: false,
+  });
+}
+
+// ============================================
 // Prefetch helpers (para navegação rápida)
 // ============================================
 

@@ -113,10 +113,12 @@ export async function renameItem(
   }
 
   const parentDir = oldPath.slice(0, lastSeparator);
-  const isFile = oldPath.endsWith(".json");
+  const isJsonFile = oldPath.endsWith(".json");
+  const isMdFile = oldPath.endsWith(".md");
+  const isFile = isJsonFile || isMdFile;
   
   // Se for arquivo, mantém extensão
-  const finalName = isFile ? `${newName}.json` : newName;
+  const finalName = isJsonFile ? `${newName}.json` : isMdFile ? `${newName}.md` : newName;
   const newPath = await join(parentDir, finalName);
 
   // Verifica se destino já existe
@@ -130,11 +132,20 @@ export async function renameItem(
   // Se for nota, atualiza o título dentro do arquivo
   if (isFile && (await exists(newPath))) {
     try {
-      const content = await readTextFile(newPath);
-      const note = JSON.parse(content) as Note;
-      note.title = newName;
-      note.updatedAt = new Date().toISOString();
-      await writeTextFile(newPath, JSON.stringify(note, null, 2));
+      if (isMdFile) {
+        // Para arquivos .md, atualiza frontmatter
+        const { frontmatter, body } = await readNoteWithFrontmatter(newPath);
+        frontmatter.title = newName;
+        frontmatter.updated = new Date().toISOString().split('T')[0];
+        await writeNoteWithFrontmatter(newPath, frontmatter, body);
+      } else {
+        // Para arquivos .json (legado)
+        const content = await readTextFile(newPath);
+        const note = JSON.parse(content) as Note;
+        note.title = newName;
+        note.updatedAt = new Date().toISOString();
+        await writeTextFile(newPath, JSON.stringify(note, null, 2));
+      }
     } catch (error) {
       console.warn("Não foi possível atualizar título no arquivo:", error);
     }
@@ -287,7 +298,7 @@ export async function updateNoteProperty(
   workspace: Workspace,
   relativePath: string,
   propertyId: string,
-  value: string | string[] | null
+  value: string | string[] | number | null
 ): Promise<Note> {
   const fullPath = await join(workspace.path, relativePath);
   
@@ -360,9 +371,9 @@ export async function readNotesInFolder(
   const notes: Array<{ note: Note; relativePath: string }> = [];
 
   for (const entry of entries) {
-    if (entry.isFile && entry.name.endsWith('.json')) {
+    if (entry.isFile && (entry.name.endsWith('.json') || entry.name.endsWith('.md'))) {
       const relativePath = folderRelativePath
-        ? `${folderRelativePath}/${entry.name}`
+        ? await join(folderRelativePath, entry.name)
         : entry.name;
       const note = await readNoteByPath(workspace, relativePath);
       if (note) {

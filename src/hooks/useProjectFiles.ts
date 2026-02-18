@@ -33,10 +33,18 @@ async function getFilesByParentPath(
     }
 
     const entries = await readDir(targetPath);
+    console.log(`[useProjectFiles] Encontrados ${entries.length} entries em:`, targetPath);
+    entries.forEach(e => console.log(`  - ${e.name} (isDir: ${e.isDirectory})`));
+    
     const files: FileCacheEntry[] = [];
 
     for (const entry of entries) {
       if (entry.isDirectory) {
+        continue;
+      }
+
+      // Ignora arquivos ocultos (começam com .)
+      if (entry.name.startsWith(".")) {
         continue;
       }
 
@@ -100,6 +108,7 @@ async function getFilesByParentPath(
     }
 
     files.sort((a, b) => a.name.localeCompare(b.name));
+    console.log(`[useProjectFiles] Retornando ${files.length} arquivos:`, files.map(f => f.name).join(', '));
     return files;
   } catch (error) {
     console.error("[useProjectFiles] Erro em getFilesByParentPath:", error);
@@ -130,10 +139,12 @@ export function useProjectFiles(workspaceId: string, parentPath: string) {
       }
     },
     enabled: !!workspace,
-    staleTime: 5 * 60 * 1000, // 5 minutos - reduz I/O de disco
+    staleTime: 30 * 1000, // 30 segundos (era 5 minutos)
     gcTime: 10 * 60 * 1000, // 10 minutos
     retry: 2,
     refetchOnWindowFocus: false, // Evita recarregar ao trocar de aba
+    refetchInterval: 30 * 1000, // Polling de backup: refetch a cada 30s
+    refetchIntervalInBackground: false, // Não fazer polling em background
   });
 }
 
@@ -145,7 +156,7 @@ interface UpdatePropertyParams {
   workspace: Workspace;
   relativePath: string;
   propertyId: string;
-  value: string | string[] | null;
+  value: string | string[] | number | null;
 }
 
 /**
@@ -272,6 +283,84 @@ export function useMoveNoteStatus() {
     onSettled: (_data, _error, variables) => {
       queryClient.invalidateQueries({
         queryKey: queryKeys.projectFiles(variables.workspace.id, variables.parentPath),
+      });
+    },
+  });
+}
+
+// ============================================
+// CREATE FILE WITH OPTIMISTIC UPDATE
+// ============================================
+
+interface CreateProjectFileParams {
+  workspace: Workspace;
+  parentPath: string | null;
+  fileName: string;
+}
+
+/**
+ * Hook para criar nota com optimistic update
+ * A nota aparece instantaneamente na UI antes de ser salva no disco
+ */
+export function useCreateProjectFile() {
+  const queryClient = useQueryClient();
+
+  return useMutation({
+    mutationFn: async ({ workspace, parentPath, fileName }: CreateProjectFileParams) => {
+      const { createNote } = await import('../services/workspaceFs');
+      return createNote(workspace, parentPath, fileName);
+    },
+
+    onMutate: async ({ workspace, parentPath, fileName }) => {
+      // Cancelar queries em andamento
+      await queryClient.cancelQueries({
+        queryKey: queryKeys.projectFiles(workspace.id, parentPath || ''),
+      });
+
+      // Salvar estado anterior para rollback em caso de erro
+      const previousFiles = queryClient.getQueryData<FileCacheEntry[]>(
+        queryKeys.projectFiles(workspace.id, parentPath || '')
+      );
+
+      // Criar item temporário que aparece instantaneamente
+      const tempFile: FileCacheEntry = {
+        id: `temp-${Date.now()}`,
+        workspaceId: workspace.id,
+        parentPath: parentPath || '',
+        name: `${fileName}.md`,
+        type: 'file',
+        title: fileName,
+        updatedAt: new Date().toISOString(),
+        cachedAt: new Date().toISOString(),
+        status: null,
+        priority: null,
+        dueDate: null,
+        propertiesJson: '{}',
+      };
+
+      // Atualizar cache com o novo item
+      queryClient.setQueryData<FileCacheEntry[]>(
+        queryKeys.projectFiles(workspace.id, parentPath || ''),
+        (old = []) => [...old, tempFile]
+      );
+
+      return { previousFiles, parentPath };
+    },
+
+    onError: (_err, { workspace, parentPath }, context) => {
+      // Rollback em caso de erro
+      if (context?.previousFiles) {
+        queryClient.setQueryData(
+          queryKeys.projectFiles(workspace.id, parentPath || ''),
+          context.previousFiles
+        );
+      }
+    },
+
+    onSettled: (_data, _error, { workspace, parentPath }) => {
+      // Invalidar para sincronizar com estado real no disco
+      queryClient.invalidateQueries({
+        queryKey: queryKeys.projectFiles(workspace.id, parentPath || ''),
       });
     },
   });

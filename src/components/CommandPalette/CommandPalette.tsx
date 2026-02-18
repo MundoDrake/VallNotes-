@@ -8,19 +8,19 @@ import { useDebouncedSearch } from "../../hooks";
 import type { Item } from "../../types";
 import {
   Search,
-  FileText,
+  Page,
   CheckSquare,
   Folder,
-  Database,
+  DatabaseScript,
   Settings,
   Home,
   Plus,
-  Moon,
-  Sun,
+  MoonSat,
+  SunLight,
   Download,
-  ChevronRight,
-  Loader2,
-} from "lucide-react";
+  NavArrowRight,
+  Refresh,
+} from "iconoir-react";
 
 interface CommandPaletteProps {
   workspaceId: string;
@@ -88,9 +88,9 @@ export function CommandPalette({
       case 'folder':
         return <Folder className="w-4 h-4 text-yellow-500" />;
       case 'database':
-        return <Database className="w-4 h-4 text-purple-500" />;
+        return <DatabaseScript className="w-4 h-4 text-purple-500" />
       default:
-        return <FileText className="w-4 h-4 text-blue-500" />;
+        return <Page className="w-4 h-4 text-blue-500" />
     }
   };
 
@@ -125,7 +125,7 @@ export function CommandPalette({
                      text-gray-900 dark:text-white placeholder-gray-400"
             autoFocus
           />
-          {isLoading && <Loader2 className="w-4 h-4 animate-spin text-gray-400" />}
+          {isLoading &&               <Refresh className="w-4 h-4 animate-spin text-gray-400" />}
           <kbd className="hidden sm:inline-block px-2 py-1 text-xs text-gray-400 
                         bg-gray-100 dark:bg-gray-800 rounded">
             ESC
@@ -144,7 +144,7 @@ export function CommandPalette({
           {/* Loading state */}
           {isLoading && (
             <div className="py-8 flex items-center justify-center text-gray-400">
-              <Loader2 className="w-5 h-5 animate-spin mr-2" />
+              <Refresh className="w-5 h-5 animate-spin mr-2" />
               Buscando...
             </div>
           )}
@@ -182,7 +182,7 @@ export function CommandPalette({
                 className="flex items-center gap-3 px-3 py-2 rounded-lg cursor-pointer
                          hover:bg-gray-100 dark:hover:bg-gray-800 data-[selected=true]:bg-gray-100"
               >
-                <FileText className="w-4 h-4 text-gray-500" />
+                <Page className="w-4 h-4 text-gray-500" />
                 <span className="flex-1">Tabela de Items</span>
               </Command.Item>
               <Command.Item
@@ -233,9 +233,9 @@ export function CommandPalette({
                          hover:bg-gray-100 dark:hover:bg-gray-800 data-[selected=true]:bg-gray-100"
               >
                 {currentTheme === 'dark' ? (
-                  <Sun className="w-4 h-4 text-yellow-500" />
+                  <SunLight className="w-4 h-4 text-yellow-500" />
                 ) : (
-                  <Moon className="w-4 h-4 text-purple-500" />
+                  <MoonSat className="w-4 h-4 text-purple-500" />
                 )}
                 <span className="flex-1">
                   {currentTheme === 'dark' ? 'Modo Claro' : 'Modo Escuro'}
@@ -278,7 +278,7 @@ export function CommandPalette({
                     </div>
                     <div className="flex items-center gap-1 text-xs text-gray-500">
                       <span>{getBreadcrumb(item)}</span>
-                      <ChevronRight className="w-3 h-3" />
+                      <NavArrowRight className="w-3 h-3" />
                       <span className="capitalize">{item.status || 'Sem status'}</span>
                     </div>
                   </div>

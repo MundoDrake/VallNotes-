@@ -96,16 +96,6 @@ export function createDefaultVallNotesConfig(
     };
   }
   
-  if (type === 'space') {
-    return {
-      ...baseConfig,
-      children: {
-        projects: [],
-        folders: [],
-      },
-    };
-  }
-  
   // type === 'folder' - config mínima
   return baseConfig;
 }
@@ -175,7 +165,7 @@ function isValidVallNotesConfig(config: any): config is VallNotesConfig {
   return (
     config &&
     typeof config.version === 'string' &&
-    ['folder', 'project', 'space'].includes(config.type) &&
+    ['folder', 'project'].includes(config.type) &&
     typeof config.name === 'string'
   );
 }
@@ -185,8 +175,6 @@ function isValidVallNotesConfig(config: any): config is VallNotesConfig {
  */
 function getDefaultIconForType(type: VallNotesType): string {
   switch (type) {
-    case 'space':
-      return 'box';
     case 'project':
       return 'layout';
     case 'folder':

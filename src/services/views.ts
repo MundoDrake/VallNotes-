@@ -1,4 +1,4 @@
-import type { VallNotesConfig, VallNotesView } from '../types';
+import type { VallNotesConfig, VallNotesView, FilterGroup } from '../types';
 import { readVallNotesConfig, writeVallNotesConfig } from './vallnotes';
 
 /**
@@ -239,7 +239,7 @@ export function createDefaultViews(): VallNotesView[] {
 export async function updateViewFilters(
   folderPath: string,
   viewId: string,
-  filters: Record<string, any>
+  filters: FilterGroup
 ): Promise<void> {
   await updateView(folderPath, viewId, { filters });
 }

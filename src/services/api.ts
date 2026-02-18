@@ -47,8 +47,19 @@ export const itemApi = {
     return invoke<Item[]>('get_items_by_parent', { parentId });
   },
 
+  // Retorna itens do workspace
+  // Backend agora envia parent_id como String (vazia para null)
   getWorkspaceItems: async (workspaceId: string): Promise<Item[]> => {
-    return invoke<Item[]>('get_workspace_items', { workspaceId });
+    // Usamos any porque o tipo retornado é ItemDto, não Item
+    const dtos = await invoke<any[]>('get_workspace_items', { workspaceId });
+
+    // Converte DTO para Item (parent_id string -> parentId null | string)
+    return dtos.map(dto => ({
+      ...dto,
+      parentId: (dto.parent_id === '' || dto.parent_id === 'null') ? null : dto.parent_id,
+      // Remove o campo parent_id duplicado se existir
+      parent_id: undefined
+    } as Item));
   },
 
   // Update

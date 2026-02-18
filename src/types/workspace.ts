@@ -50,6 +50,7 @@ export interface FileSystemNode {
     blockCount: number;
   };
   isExpanded?: boolean; // Estado UI (não persistido no FS)
+  folderType?: 'folder' | 'project'; // Tipo semântico da pasta
 }
 
 // Cache do file_system para busca rápida

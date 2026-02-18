@@ -1,160 +1,102 @@
-import { useEffect, useState, useRef } from "react";
+import { useEffect, useState } from "react";
 import { MainLayout } from "./components/layout/MainLayout";
-import { FirstSetupModal } from "./components/onboarding/FirstSetupModal";
-import { MigrationDialog } from "./components/migration/MigrationDialog";
-import { initializeWorkspaces } from "./services/workspace";
 import { useWorkspaceStore } from "./stores/workspaceStore";
-import { useAppSettingsStore } from "./stores/appSettingsStore";
-import { useFileSystemEvents, startWorkspaceWatcher } from "./hooks/useFileSystemEvents";
-import { useMigrationStatus } from "./hooks";
-import type { Workspace } from "./types";
+import { useProjectStore } from "./stores/projectStore";
+import { useIssueStore } from "./stores/issueStore";
+
 
 function App() {
-  const [isChecking, setIsChecking] = useState(true);
-  const [showSetup, setShowSetup] = useState(false);
-  const [workspacePendingMigration, setWorkspacePendingMigration] = useState<Workspace | null>(null);
-  
-  // Refs para controlar processamento
-  const checkedWorkspaces = useRef<Set<string>>(new Set());
-  const isCheckingMigration = useRef(false);
+  const [isLoading, setIsLoading] = useState(true);
+  // Plane.so stores
+  const loadWorkspaces = useWorkspaceStore((state) => state.loadWorkspaces);
+  const createWorkspace = useWorkspaceStore((state) => state.createWorkspace);
+  const currentWorkspace = useWorkspaceStore((state) => state.currentWorkspace);
+  const loadProjects = useProjectStore((state) => state.loadProjects);
+  const createProject = useProjectStore((state) => state.createProject);
+  const currentProject = useProjectStore((state) => state.currentProject);
+  const loadStates = useIssueStore((state) => state.loadStates);
+  const loadIssues = useIssueStore((state) => state.loadIssues);
 
-  // Store actions
-  const initializeStore = useWorkspaceStore((state) => state.initializeWorkspaces);
-  const workspaces = useWorkspaceStore((state) => state.workspaces);
-  const { hasCompletedSetup, baseWorkspacePath } = useAppSettingsStore();
-
-  // Query de migração para o workspace atual
-  const { data: migrationStatus } = useMigrationStatus(
-    workspacePendingMigration?.id || ""
-  );
-
-  // Iniciar listener de eventos do sistema de arquivos
-  useFileSystemEvents();
-
-  // Inicialização inicial
+  // Initialize app
   useEffect(() => {
-    checkWorkspaces();
+    initializeApp();
   }, []);
 
-  // Iniciar watchers para todos os workspaces quando carregados
+  // Load projects when workspace changes
   useEffect(() => {
-    const startWatchers = async () => {
-      for (const workspace of workspaces) {
-        try {
-          await startWorkspaceWatcher(workspace.id, workspace.path);
-        } catch (error) {
-          console.error(`[App] Erro ao iniciar watcher para ${workspace.name}:`, error);
+    if (currentWorkspace) {
+      loadProjects(currentWorkspace.id);
+    }
+  }, [currentWorkspace, loadProjects]);
+
+  // Load states and issues when project changes
+  useEffect(() => {
+    if (currentProject) {
+      loadStates(currentProject.id);
+      loadIssues(currentProject.id);
+    }
+  }, [currentProject, loadStates, loadIssues]);
+
+  const initializeApp = async () => {
+    try {
+      setIsLoading(true);
+      
+      // Load workspaces
+      await loadWorkspaces();
+      
+      // Check if we need to create initial workspace
+      const workspaces = useWorkspaceStore.getState().workspaces;
+      if (workspaces.length === 0) {
+        // Create default workspace
+        await createWorkspace("VallStrategy", "vallstrategy");
+      }
+      
+      // Check if we need to create initial projects
+      const currentWs = useWorkspaceStore.getState().currentWorkspace;
+      if (currentWs) {
+        await loadProjects(currentWs.id);
+        const projects = useProjectStore.getState().projects;
+        
+        if (projects.length === 0) {
+          // Create default projects
+          await createProject({
+            workspace_id: currentWs.id,
+            name: "Vanguarda",
+            slug: "vanguarda",
+            identifier: "VANGUARDA",
+          });
+          await createProject({
+            workspace_id: currentWs.id,
+            name: "Vall Strategy",
+            slug: "vall-strategy",
+            identifier: "VALL",
+          });
         }
       }
-    };
-
-    if (workspaces.length > 0) {
-      startWatchers();
-    }
-  }, [workspaces]);
-
-  // Verificar migração quando workspaces são carregados
-  useEffect(() => {
-    if (workspaces.length === 0 || isCheckingMigration.current) {
-      return;
-    }
-
-    // Encontra o primeiro workspace que ainda não foi verificado
-    const workspaceToCheck = workspaces.find(
-      w => !checkedWorkspaces.current.has(w.id)
-    );
-
-    if (workspaceToCheck) {
-      isCheckingMigration.current = true;
-      setWorkspacePendingMigration(workspaceToCheck);
-    }
-  }, [workspaces]);
-
-  // Processa resultado da verificação de migração
-  useEffect(() => {
-    if (!workspacePendingMigration || migrationStatus === undefined) {
-      return;
-    }
-
-    const workspaceId = workspacePendingMigration.id;
-    checkedWorkspaces.current.add(workspaceId);
-
-    // Se já está migrado ou não precisa migrar, limpa e continua
-    if (migrationStatus?.status === "completed" || migrationStatus === null) {
-      setWorkspacePendingMigration(null);
-      isCheckingMigration.current = false;
-    }
-  }, [migrationStatus, workspacePendingMigration]);
-
-  const checkWorkspaces = async () => {
-    try {
-      if (!hasCompletedSetup || !baseWorkspacePath) {
-        console.log("[App] Setup não completo, mostrando onboarding");
-        setShowSetup(true);
-        setIsChecking(false);
-        return;
-      }
-
-      console.log("[App] Setup completo, inicializando workspaces...");
-      await initializeWorkspaces();
-      await initializeStore();
+      
+      setIsLoading(false);
     } catch (error) {
-      console.error("[App] Error checking workspaces:", error);
-    } finally {
-      setIsChecking(false);
+      console.error("[App] Error initializing app:", error);
+      setIsLoading(false);
     }
   };
 
-  const handleSetupComplete = async () => {
-    setShowSetup(false);
-    setIsChecking(true);
-    
-    try {
-      await initializeWorkspaces();
-      await initializeStore();
-    } catch (error) {
-      console.error("[App] Error after setup:", error);
-    } finally {
-      setIsChecking(false);
-    }
-  };
-
-  const handleMigrationComplete = () => {
-    setWorkspacePendingMigration(null);
-    isCheckingMigration.current = false;
-  };
-
-  const handleMigrationSkip = () => {
-    setWorkspacePendingMigration(null);
-    isCheckingMigration.current = false;
-  };
-
-  if (isChecking) {
+  if (isLoading) {
     return (
-      <div className="h-screen flex items-center justify-center bg-gray-50 dark:bg-gray-900">
-        <div className="animate-spin rounded-full h-12 w-12 border-b-2 border-blue-600"></div>
+      <div className="h-screen w-full bg-[#0d0d0d] flex items-center justify-center">
+        <div className="text-center">
+          <div className="w-12 h-12 border-4 border-blue-600 border-t-transparent rounded-full animate-spin mx-auto mb-4" />
+          <p className="text-[#a3a3a3] text-sm">Loading VallStrategy...</p>
+        </div>
       </div>
     );
   }
 
-  if (showSetup) {
-    return <FirstSetupModal onComplete={handleSetupComplete} />;
-  }
-
-  if (workspacePendingMigration && migrationStatus?.status !== "completed") {
-    return (
-      <>
-        <MainLayout />
-        <MigrationDialog
-          workspace={workspacePendingMigration}
-          onComplete={handleMigrationComplete}
-          onSkip={handleMigrationSkip}
-        />
-      </>
-    );
-  }
-
-  return <MainLayout />;
+  return (
+    <div className="h-screen w-full bg-[#0d0d0d] text-white overflow-hidden">
+      <MainLayout />
+    </div>
+  );
 }
 
 export default App;
